@@ -1,0 +1,194 @@
+# API reference (`briscola_vec`, v0.1.0)
+
+All array shapes below use `n = num_envs`; `obs_dim = 171` (see
+[obs.md](obs.md)).
+
+## `VecBriscola` — batched environment
+
+```python
+class VecBriscola:
+    def __init__(self, num_envs: int, seed: int = 0, reward: str = "win", auto_reset: bool = True): ...
+    def reset(self, seeds: Sequence[int] | None = None) -> Step: ...
+    def step(self, actions: np.ndarray) -> Step: ...
+```
+
+- **`num_envs`** (`int >= 1`): number of independent game slots.
+- **`seed`** (`int`, `0 <= seed < 2**64`): base seed. Slot `i` plays game `k`
+  (0-based) on the SplitMix64 stream `game_seed(slot_base_seed, i, k)` (see
+  [rules.md](rules.md#rng-shared-by-the-rust-engine-and-the-python-oracle)).
+- **`reward`**: `"win"` → terminal reward `+1 / -1` per seat (`0` on a
+  60–60 tie); `"margin"` → `(own_points - opp_points) / 120`.
+- **`auto_reset`**: see below.
+
+`Step` is a dataclass of NumPy arrays — no per-env Python objects:
+
+| Field | Shape / dtype | Meaning |
+|---|---|---|
+| `obs` | `float32 [n, 171]` | Policy observation after the call, from the perspective of `next_seat` (fresh game for auto-reset slots that finished). |
+| `mask` | `bool [n, 40]` | Legal cards (`True` = in the acting seat's hand). `action = card id`; all other ids are masked out. |
+| `next_seat` | `uint8 [n]` | Seat that must act next: `0`, `1`, or `2` ("no seat", terminal without auto-reset). Also available as the alias **`Step.seat`**. |
+| `done` | `bool [n]` | `True` iff the action just taken finished a game in that slot. |
+| `rewards` | `float32 [n, 2]` | Terminal reward per seat on `done` slots, zeros otherwise. Always zero-sum. |
+| `points` | `uint16 [n, 2]` | Current collected points, or the final points of the finished game on `done` slots. |
+| `trick_winner` | `uint8 [n]` | Winner (`0`/`1`) of the trick completed by this step, or `2` if the trick is still open (leader just played). |
+
+### `reset(seeds=None) -> Step`
+
+Re-deals every slot at game counter 0 and returns the initial `Step`
+(`done=False`, `rewards=0`, `points=0`, `trick_winner=2`, `next_seat` = the
+random starting leader).
+
+- `seeds=None`: every slot uses the constructor `seed`.
+- `seeds=[s0, ..., s_{n-1}]`: slot `i` uses `seeds[i]` as its base seed, also
+  for its future auto-reset games. Length must equal `num_envs`; every entry
+  must be an integer in `[0, 2**64)`. Violations raise `ValueError` and leave
+  the batch unchanged.
+- `reset()` is deterministic: calling it twice with the same seeds produces
+  identical deals.
+
+### `step(actions) -> Step`
+
+`actions[i]` is the card id (`0..39`) played by slot `i`'s acting seat
+(`next_seat` from the previous `Step` / `reset`). One decision per env slot;
+no Python loop over environments.
+
+For each slot the engine plays the card, resolves the trick if it became
+complete, adds trick points, draws cards (winner first, then loser, while the
+stock is non-empty), and advances `next_seat` to the trick winner or to the
+other seat if the trick is still open.
+
+**Invalid actions raise `ValueError` with the env index**, e.g.
+
+```
+ValueError: env 1: invalid action 24: card is not in the acting seat's hand
+ValueError: env 2: invalid action 40: card ids must be in 0..39
+ValueError: env 0: game is over and auto_reset=False; call reset() before stepping again
+ValueError: actions must have shape (4,), got (3,)
+ValueError: actions must be an integer array, got dtype float64
+```
+
+All actions are validated *before* any slot is mutated, so after an error the
+batch is exactly as it was before the call. `actions` may be any 1-D integer
+array-like of length `num_envs` (int64 is zero-copy; int32 and lists go through
+a conversion).
+
+**Auto-reset.** With `auto_reset=True` (default), a slot whose game ends on
+this step returns `done=True`, the terminal `rewards` and final `points` of the
+finished game, and `trick_winner` of its final trick, while `obs`, `mask` and
+`next_seat` already describe the freshly dealt next game (counter incremented,
+new seed from the slot's stream, so the fresh deal is reproducible). With
+`auto_reset=False`, the finished slot keeps `done=True` forever (until
+`reset`): its `obs` and `mask` are zeros and `next_seat == 2`; stepping it
+again raises the `Game over` `ValueError` above.
+
+**Determinism and slot independence.** The same seeds and action sequence give
+identical arrays on every run. Slot `i`'s trajectory depends only on its own
+base seed, its index `i`, its own actions and its own auto-reset counter — not
+on other slots, their actions or the batch size.
+
+### Other methods
+
+| Method | Returns | Purpose |
+|---|---|---|
+| `observe()` | `(obs, mask, next_seat)` | Current state's observation/mask/seat without stepping. |
+| `step_engine(actions)` | `EngineStep(next_seat, done, rewards, points, trick_winner)` | Same update as `step` but no obs/mask encoding (benchmarking, cheap training loops without observations). |
+| `greedy_actions()` | `int64 [n]` | Built-in greedy policy (`255` if no seat acts). |
+| `privileged()` | dict | Opponent hand one-hot, full stock draw order, stock length, next seat (training critics / debugging). Not a policy input. |
+| `full_state()` | dict | Complete internal state of all slots: `hands bool[n,2,40]`, `stock_order uint8[n,34]` (draw order, index 0 drawn first, last valid entry = briscola), `stock_len uint8[n]`, `briscola_card`, `briscola_suit`, `table_card` (40 = empty), `leader`, `next_seat` (2 = none), `points uint16[n,2]`, `tricks_done`, `last_trick_winner` (2 = none yet), `done bool[n]`, `result uint8[n]` (0/1/2, 255 unfinished), `seen_mask uint64[n]`, `stock_mask uint64[n]`, `game_counter uint64[n]`, `rng_state uint64[n]`. |
+| `render(env_index=0)` | `str` | Multi-line plain-text debug dump of one slot (includes hidden information). |
+| `set_state(env_index, hand0, hand1, stock, briscola_card, table_card, leader, points0=0, points1=0, tricks_done=0, seen=None, last_trick_winner=2, game_counter=0)` | `None` | Overwrite one slot with an explicit position. `hand0/hand1` are 40-bit masks; `stock` is a stack list with the briscola first (bottom, drawn last) and the next drawn card last; `table_card=40` = empty table; `seen=None` defaults to just the briscola. Used by tests, custom positions and `Game.from_dict`; the slot's RNG stream is unchanged. |
+
+Read-only properties: `num_envs`, `obs_dim` (=171), `obs_version` (=1),
+`seed`, `reward`, `auto_reset`.
+
+## `sample_games(n, seed=0, policy="random")`
+
+Rust fast path that plays `n` complete games with a built-in policy
+(`"random"` or `"greedy"`) and returns
+`(points uint16[n, 2], results uint8[n])` where results are `0` (seat 0 won),
+`1` (seat 1 won) or `2` (60–60 tie). Game `g` is dealt to
+`game_seed(seed, 0, g)`; the `"random"` policy keeps drawing from that same
+SplitMix64 stream after the deal, and both policies are identical to the
+reference implementations in `tests/reference.py` (checked by pytest).
+
+## Policies
+
+```python
+from briscola_vec import RandomPolicy, GreedyPolicy, greedy_from_obs
+
+rnd = RandomPolicy(seed=0)      # batched uniform-random legal policy
+grd = GreedyPolicy()            # batched greedy policy
+actions = grd(obs, mask, next_seat)   # int64[k], for a subset of rows
+actions = greedy_from_obs(obs_row, mask_row)  # single row -> int
+```
+
+Batched policies are called as `policy(obs[k, 171], mask[k, 40], next_seat[k])`
+and return `k` card ids. `GreedyPolicy` is vectorized NumPy and matches the
+Rust `greedy_actions()` exactly (checked by pytest). The greedy heuristic is
+documented in [rules.md](rules.md#sample-policies-used-by-sample_games-and-the-wrappers).
+
+## `SelfPlayEnv`
+
+```python
+env = SelfPlayEnv(num_envs=64, seed=0, reward="win")   # requires auto_reset=True
+traj = env.collect(policy0, policy1, steps=40, reset=True, seeds=None)
+```
+
+Drives a `VecBriscola` with two batched policy callables (one per seat).
+Returns a `Trajectory` with per-decision arrays of shape `[T, n, ...]`:
+`obs float32[T,n,171]`, `mask bool[T,n,40]`, `next_seat uint8[T,n]` (the seat
+that acted), `action int64[T,n]`, `rewards float32[T,n,2]` (terminal reward
+per seat on `done` steps, else zeros), `done bool[T,n]`, `points uint16[T,n,2]`,
+`trick_winner uint8[T,n]`, plus `final_obs`, `final_mask`, `final_next_seat`
+(the state after the last step, for bootstrapping). `steps=40` is exactly one
+game per slot. `traj.for_seat(s)` returns flat arrays (`t`, `env`, `obs`,
+`mask`, `action`, `rewards`, `done`, `points`) for the decisions made by seat
+`s`. Note that the terminal reward of a game is attached to the step that
+ended it (which belongs to whichever seat played last), not necessarily to the
+last decision of each seat.
+
+## `BriscolaGymEnv`
+
+```python
+from briscola_vec import BriscolaGymEnv
+
+env = BriscolaGymEnv(opponent="random", seed=0, reward="win", render_mode=None)
+obs, info = env.reset(seed=123)
+obs, reward, terminated, truncated, info = env.step(action)
+mask = env.action_mask()
+```
+
+Single-agent Gymnasium-style env; the agent is **seat 0**. `opponent` is
+`"random"`, `"greedy"`, or a callable `opponent(obs, mask) -> int` that
+receives seat 1's own policy observation. Opponent moves are auto-played
+inside `reset`/`step`, so the env only returns at agent decision points (the
+agent plays exactly 20 cards per game). `info` contains `mask` (bool[40]),
+`next_seat`, `points` (seat 0, seat 1), `trick_winner`, `result` (`None` while
+playing, else `0`/`1`/`2`). `truncated` is always `False`; terminal `reward`
+is the agent's terminal reward. Illegal actions raise `ValueError` and leave
+the state unchanged; stepping after `terminated` raises `RuntimeError`.
+`gymnasium` is optional: without it the class is still a duck-typed env with
+the same methods (the `observation_space`/`action_space` attributes are only
+created when `gymnasium` is installed). `render()` returns the text board
+(prints it for `render_mode="human"`). Note that Gymnasium's generic
+`env_checker.check_env` is not applicable because it samples unmasked actions,
+which this env rejects by design.
+
+## PettingZoo AEC wrapper (optional)
+
+```python
+from briscola_vec.pettingzoo_env import env as briscola_aec_env
+env = briscola_aec_env(seed=0, reward="win", render_mode=None)   # BriscolaAECEnv
+```
+
+Agents are `"seat_0"` and `"seat_1"`. `observe(agent)` returns the 171-float
+policy observation from that seat's perspective when it is that seat's turn,
+and zeros otherwise. `infos[agent]["action_mask"]` is an `int8[40]` legal-card
+mask for the acting agent. Rewards are the terminal per-seat rewards delivered
+on the final step. `env.reset(seed=...)`, `step(action)`, `last()`,
+`agent_iter()`, `render()`, `close()` follow the PettingZoo AEC API; the
+wrapper passes `pettingzoo.test.api_test`.
+
+## Single-game facade for non-RL use
+
+See [game.md](game.md) for `Game`, `Position`, `Event` and the `Card` helpers.

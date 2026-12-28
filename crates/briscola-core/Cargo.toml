@@ -1,0 +1,12 @@
+[package]
+name = "briscola-core"
+description = "Pure-Rust, fixed-size, batched 2-player Briscola engine for reinforcement learning"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lib]
+name = "briscola_core"
+path = "src/lib.rs"

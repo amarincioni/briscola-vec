@@ -1,0 +1,411 @@
+# briscola-vec
+
+[![CI](https://github.com/amarincioni/briscola-vec/actions/workflows/ci.yml/badge.svg)](https://github.com/amarincioni/briscola-vec/actions/workflows/ci.yml)
+
+A fast, vectorized, self-contained **2-player Briscola** simulator for
+reinforcement learning (and, via a thin extra facade, for bots, analysis and
+game backends).
+
+- **Rust core** (`crates/briscola-core`): pure Rust, no Python dependency. The
+  game state is fixed-size and `Copy`; hands, stock and seen cards are `u64`
+  bitmasks; trick resolution is a compile-time lookup table; stepping never
+  allocates. Each slot has its own SplitMix64 stream seeded from
+  `(seed, env_index, game_counter)`.
+- **PyO3 + NumPy bindings** (`crates/briscola-py`): the whole batch is stepped
+  in Rust with the GIL released, then copied into freshly allocated NumPy
+  arrays. There is no Python loop over environments anywhere.
+- **Python package** (`python/briscola_vec`): `VecBriscola`, `SelfPlayEnv`,
+  `BriscolaGymEnv`, an optional PettingZoo AEC wrapper, a non-RL `Game`
+  facade, and `sample_games`.
+- **Correctness first**: a dead-simple pure-Python oracle in `tests/reference.py`
+  is cross-checked against the Rust engine over **50,000 full games
+  (2,000,000 decisions)** — every observation float, mask, trick winner,
+  point total, draw, reward and final result.
+- **Throughput**: in this environment, the Python `step()` API with full
+  observations and info arrays runs at **~8–12M decisions/s (~200–300k full
+  games/s)** for batch sizes 256–4096 (8.45M decisions/s at batch 1024 in the
+  saved run, up to ~14.6M in other runs); engine-only in pure Rust runs at
+  **~30–40M decisions/s**.
+
+Everything below is measured; see [Benchmarks](#benchmarks).
+
+## Installation
+
+Requirements: Python >= 3.10, NumPy, and a Rust toolchain (stable) to build
+from source. `gymnasium` and `pettingzoo` are optional extras.
+
+```bash
+# 1) From a clone (recommended for development; builds the release extension)
+git clone https://github.com/amarincioni/briscola-vec.git
+cd briscola-vec
+python -m venv .venv && source .venv/bin/activate       # Windows: .venv\Scripts\activate
+pip install maturin numpy
+maturin develop --release                                # builds & installs in editable mode
+pytest -q                                                # full test suite
+```
+
+```bash
+# 2) As a regular package (builds an abi3 wheel for Python >= 3.10)
+pip install .                                            # or: pip install ".[dev,gym,pettingzoo]"
+# or straight from GitHub:
+pip install "git+https://github.com/amarincioni/briscola-vec.git"
+```
+
+```bash
+# 3) Optional extras
+pip install ".[gym]"          # gymnasium wrapper
+pip install ".[pettingzoo]"   # PettingZoo AEC wrapper (also installs gymnasium)
+```
+
+Quick smoke check without pytest: `python scripts/smoke.py`.
+
+## Quickstart
+
+```python
+import numpy as np
+from briscola_vec import VecBriscola
+
+vec = VecBriscola(num_envs=4, seed=0, reward="win", auto_reset=True)
+step = vec.reset()                      # Step(obs, mask, next_seat, done, rewards, points, trick_winner)
+
+for _ in range(40):                     # every game has exactly 40 decisions (20 tricks x 2 plays)
+    actions = step.mask.argmax(axis=1).astype(np.int64)   # any legal card per slot
+    step = vec.step(actions)
+
+print(step.done)                        # [ True  True  True  True]  (all four games just finished)
+print(step.points)                      # final points of the finished games, rows sum to 120
+print(step.rewards)                     # terminal win rewards, e.g. [[ 1. -1.] [-1.  1.] ...]
+print(step.obs.shape, step.mask.shape)  # (4, 171) (4, 40) -- already the fresh games' initial state
+```
+
+A tiny self-play example (`examples/random_selfplay.py`) with two batched
+policies, one per seat:
+
+```python
+from briscola_vec import SelfPlayEnv, GreedyPolicy, RandomPolicy
+
+env = SelfPlayEnv(num_envs=64, seed=0, reward="win")
+traj = env.collect(policy0=GreedyPolicy(), policy1=RandomPolicy(seed=0), steps=40)  # 1 game per slot
+print(traj.obs.shape, traj.mask.shape, traj.action.shape)   # (40, 64, 171) (40, 64, 40) (40, 64)
+done_t, done_env = traj.done.nonzero()
+print(traj.points[done_t, done_env][:4])                     # final points of finished games
+seat0 = traj.for_seat(0)                                     # flat per-seat decision arrays
+print(seat0["obs"].shape, seat0["action"].shape)
+```
+
+## Public API
+
+Full reference: [docs/api.md](docs/api.md).
+
+```python
+class VecBriscola:
+    def __init__(self, num_envs: int, seed: int = 0, reward: str = "win", auto_reset: bool = True): ...
+    def reset(self, seeds: Sequence[int] | None = None) -> Step: ...
+    def step(self, actions: np.ndarray) -> Step: ...   # one card decision per env slot
+```
+
+`Step` is a dataclass of NumPy arrays, one row per env, with no per-env Python
+objects:
+
+| Field | Shape / dtype | Meaning |
+|---|---|---|
+| `obs` | `float32 [n, 171]` | Policy observation from the acting seat's perspective (see [docs/obs.md](docs/obs.md)). |
+| `mask` | `bool [n, 40]` | Legal cards: `True` for cards in the acting seat's hand. `action = card id in 0..39`. |
+| `next_seat` | `uint8 [n]` | Seat that must act next (`0`, `1`; `2` = no seat after a terminal step without auto-reset). Also available as `Step.seat`. |
+| `done` | `bool [n]` | `True` iff this step ended a game in that slot. |
+| `rewards` | `float32 [n, 2]` | Terminal reward per seat when `done`, otherwise zeros. Zero-sum. |
+| `points` | `uint16 [n, 2]` | Collected points now; final points of the finished game when `done`. |
+| `trick_winner` | `uint8 [n]` | Winner (`0`/`1`) of the trick completed by this step, or `2` if the trick is still open. |
+
+- `reward="win"`: `+1 / -1` per seat (`0 / 0` on a 60–60 tie).
+  `reward="margin"`: `(own_points - opp_points) / 120` per seat.
+- **Invalid or unavailable cards raise `ValueError` naming the env index**,
+  e.g. `ValueError: env 3: invalid action 17: card is not in the acting seat's hand`.
+  Out-of-range ids, non-integer / wrong-shape action arrays and stepping a
+  finished slot with `auto_reset=False` raise `ValueError` as well. All actions
+  are validated *before* any slot is mutated, so a failed `step()` leaves the
+  batch unchanged.
+- **Auto-reset** (`auto_reset=True`, default): a slot whose game ends on this
+  step returns terminal `done`, `rewards`, `points` and `trick_winner` for the
+  finished game, and is immediately dealt a fresh game (next counter on the
+  same slot RNG stream); its `obs`, `mask` and `next_seat` describe that fresh
+  game. With `auto_reset=False` a finished slot stays done (`obs`/`mask` zeros,
+  `next_seat == 2`) and stepping it again raises `ValueError` until `reset()`.
+- **Determinism**: same seed + same actions ⇒ identical states, points and
+  rewards. Slot `i`'s trajectory does not depend on other slots, their actions
+  or the batch size (its stream is `game_seed(slot_seed, i, game_counter)`).
+- **Other methods**: `observe()` (current `obs, mask, next_seat` without
+  stepping), `step_engine(actions)` (no obs/mask encoding), `greedy_actions()`,
+  `privileged()` (opponent hand, full stock order, stock length, next seat),
+  `full_state()` (everything, as arrays), `render(env_index=0)` (text debug
+  dump), `set_state(...)` (overwrite a slot with an explicit position).
+
+Module-level: `sample_games(n, seed=0, policy="random"|"greedy") ->
+(points uint16[n,2], results uint8[n])`, playing complete games entirely in
+Rust. Policies: `RandomPolicy(seed)`, `GreedyPolicy()`, `greedy_from_obs`.
+`SelfPlayEnv(num_envs, seed, reward)` with `.collect(policy0, policy1,
+steps=40, reset=True, seeds=None) -> Trajectory`. `BriscolaGymEnv(opponent=
+"random"|"greedy"|callable, seed=0, reward="win", render_mode=None)` is a
+single-agent Gymnasium-style env (agent = seat 0) with `action_mask()`.
+`briscola_vec.pettingzoo_env.env()` is an optional PettingZoo AEC wrapper.
+
+## Observation layout
+
+`obs` is a fixed `float32[171]` vector built **only from the acting seat's
+public information and its own hand** (no opponent hand, no stock order, no
+future cards). Exact offsets are in [docs/obs.md](docs/obs.md) and
+`python/briscola_vec/obs.py` (`LAYOUT`, `describe_layout()`):
+
+| Offset | Size | Feature |
+|---:|---:|---|
+| 0 | 40 | own hand one-hot |
+| 40 | 40 | table card one-hot (zeros when leading) |
+| 80 | 40 | publicly seen cards one-hot (exposed briscola + all played cards) |
+| 120 | 4 | briscola (trump) suit one-hot |
+| 124 | 40 | exposed briscola card one-hot while still in stock, zeros after it is drawn |
+| 164 | 1 | own points / 120 |
+| 165 | 1 | opponent points / 120 |
+| 166 | 1 | stock cards remaining / 34 |
+| 167 | 1 | current trick number (1..20) / 20 |
+| 168 | 1 | is-leader flag (acting seat leads this trick) |
+| 169 | 1 | own hand size / 3 |
+| 170 | 1 | opponent hand size / 3 |
+
+Cards are ids `suit * 10 + s` with `s = 0` the strongest (`A, 3, K, Q, J, 7, 6,
+5, 4, 2`) and `points = [11, 10, 4, 3, 2, 0, 0, 0, 0, 0]`. A leakage test
+constructs states with identical public information but different opponent
+hands and stock orders and asserts byte-identical observations
+(`tests/test_obs.py`). `privileged()` and `full_state()` are clearly separate
+from policy observations.
+
+## Rules summary
+
+Short version (the authoritative spec, including the exact RNG stream and the
+sample policies, is [docs/rules.md](docs/rules.md)):
+
+- 40 cards, 4 suits × 10 ranks; total 120 points. Deal 3 cards to seat 0, 3 to
+  seat 1; flip the next card as the **briscola** (trump suit for the game).
+  The stock is the other 33 undealt cards above the briscola, which sits at
+  the bottom and is drawn last (34 cards in stock).
+- The starting leader is chosen 50/50 from the RNG. Leader plays any card,
+  follower plays any card — **no obligation to follow suit or trump**. If
+  either card is trump the higher trump wins; otherwise if the follower
+  matched the led suit the higher card wins; otherwise the leader wins. "Higher"
+  means smaller strength index.
+- The winner collects both cards' points and leads the next trick. If the
+  stock is non-empty the winner draws first, then the loser. Draws happen
+  after each of the first 17 tricks; tricks 18–20 are played without drawing.
+- After 20 tricks the higher point total wins; **60–60 is a tie** (reported as
+  `result = 2`, reward `0`, reward zero in both modes). 20 tricks × 2 plays =
+  40 decisions per game.
+
+## Using it outside RL: the `Game` facade
+
+The core is a simulator, so the same engine can back bots, analysis, hot-seat
+play, replays or a web backend through a thin imperative facade with rich card
+objects, an event log, plain-text rendering and JSON round-trips. Details:
+[docs/game.md](docs/game.md).
+
+```python
+from briscola_vec import Game
+
+game = Game(seed=42)
+print(game.render())            # plain-text board: briscola, table, hands, score, stock, ...
+
+event = game.play("Q of Denari")     # Card, card id, or name ("A of Spade", "asso di spade", ...)
+print(event.seat, event.card, event.trick_winner, event.drawn, event.points)
+
+while not game.is_over:
+    game.play(game.legal_moves[0])   # your bot / UI chooses from game.legal_moves
+
+print(game.scores, game.winner)      # e.g. (61, 59) 0     winner: 0, 1, or 2 for a 60-60 tie
+
+snapshot = game.to_dict()            # JSON-serializable: position, history, seed stream
+restored = Game.from_dict(snapshot)  # exact continuation, same events and scores
+```
+
+- `Game.position` → immutable `Position` with `hands`, `stock`, `briscola`,
+  `table_card`, `leader`, `to_act`, `points`, `tricks_done`, `seen`, `done`,
+  `result`, `legal_moves`. `Game.history` is the list of `Event`s.
+- `Game` is full-information by design (it is a simulator). For a real player
+  or UI, expose only the public fields (`table_card`, `briscola`, own hand,
+  `points`, `stock_count`, `legal_moves`, `history`, `render()`).
+- It is not a network server or session manager, and `render()` is plain text
+  only — no graphics/UI is included.
+
+## Benchmarks
+
+Reproduce with (single-threaded):
+
+```bash
+python benchmarks/bench.py --seconds 1.0           # Python API + sample_games, markdown + JSON output
+cargo run --release -p briscola-core --example bench_core -- --seconds 1.0   # pure Rust core
+```
+
+Methodology: each measured call is timed with `perf_counter_ns` and the loop
+runs until >= 1 s of timed calls elapsed, on an otherwise idle machine. For
+`step` / `step_engine` rows the legal-card selection (`greedy_actions()`)
+happens outside the timer, so those rows measure the environment call itself;
+the `step+greedy` column times policy + step together. `games/s =
+decisions/s / 40` (every game has exactly 40 decisions); the `step` games/s is
+computed from observed auto-reset events and matches. Raw outputs are in
+[`benchmarks/results/`](benchmarks/results/).
+
+### Measured environment
+
+| | |
+|---|---|
+| CPU | 11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz (16 logical CPUs, WSL2) |
+| Platform | Linux 6.18.58.1-microsoft-standard-WSL2 x86_64, 7.61 GiB RAM |
+| Python | CPython 3.12.16, NumPy 2.5.5 |
+| Rust | rustc 1.101.0 (release: `opt-level=3`, `lto="fat"`, `codegen-units=1`, `panic="abort"`) |
+| Package | briscola-vec 0.1.0, single thread |
+
+### Python `step()` API (full outputs = obs + mask + all info arrays)
+
+| batch | step (full) decisions/s | step (full) games/s | step (full) ns/decision | engine-only decisions/s | engine-only games/s | engine-only ns/decision | step+greedy decisions/s | greedy_actions ns/call |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 273,722 | 6,843 | 3653.3 | 318,848 | 7,971 | 3136.3 | 226,508 | 1042 |
+| 16 | 3,345,626 | 83,632 | 298.9 | 5,472,123 | 136,800 | 182.7 | 2,792,522 | 1232 |
+| 64 | 7,986,014 | 199,615 | 125.2 | 16,101,432 | 402,539 | 62.1 | 5,612,776 | 1620 |
+| 256 | 12,235,442 | 305,918 | 81.7 | 33,771,468 | 844,287 | 29.6 | 7,057,035 | 3503 |
+| 1024 | 8,451,484 | 210,929 | 118.3 | 50,424,303 | 1,260,531 | 19.8 | 7,218,724 | 11438 |
+| 4096 | 8,930,413 | 221,111 | 112.0 | 62,096,882 | 1,552,320 | 16.1 | 6,842,076 | 75123 |
+
+At batch 1 the call is dominated by fixed Python/NumPy call overhead (~3.6 µs
+per `step`). Throughput rises steeply with batch size and is limited by
+memory bandwidth at 1024–4096 (writing `n × 171` float32 observations plus the
+mask and info arrays every step). In repeated runs on this WSL2 laptop, batch
+1024 full `step` measured between ~7.9M and ~14.6M decisions/s; the table
+above is one complete saved run, not a best-of.
+
+### Pure Rust core (`bench_core`, random-legal loop, no Python)
+
+| batch | engine-only decisions/s | engine-only games/s | engine-only ns/decision | full (obs+mask) decisions/s | full games/s | full ns/decision |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 35,966,793 | 899,170 | 27.8 | 16,114,126 | 402,853 | 62.1 |
+| 16 | 29,658,053 | 741,439 | 33.7 | 15,201,191 | 380,030 | 65.8 |
+| 64 | 29,384,171 | 734,579 | 34.0 | 14,597,166 | 364,904 | 68.5 |
+| 256 | 39,049,280 | 976,130 | 25.6 | 11,762,835 | 293,866 | 85.0 |
+| 1024 | 38,044,721 | 950,914 | 26.3 | 11,826,577 | 295,052 | 84.6 |
+| 4096 | 35,019,778 | 873,861 | 28.6 | 15,718,265 | 392,957 | 63.6 |
+
+The engine-only loop includes choosing a random legal card for every env;
+observation/mask encoding roughly doubles the cost per decision (it is the
+main bottleneck of the full path, dominated by scattering one-hot bits and
+zero-filling 684 bytes per env).
+
+### `sample_games()` fast path (one Rust call, no Python loop)
+
+| policy | games/s | decisions/s | ns/decision |
+|---|---:|---:|---:|
+| random | 1,036,285 | 41,451,400 | 24.1 |
+| greedy | 659,459 | 26,378,350 | 37.9 |
+
+"greedy" is a more complex policy (bit iteration + trick lookups), which
+explains the lower numbers than "random".
+
+### Targets
+
+| Target | Measured | Status |
+|---|---|---|
+| Python `step()` with full obs/mask/info at batch 1024: >= 2,000,000 decisions/s (>= 50,000 games/s) | 8.45M decisions/s, 210.9k games/s (run table) | **met** |
+| Engine-only (no observation encoding) in Rust: >= 10,000,000 decisions/s | 29–39M decisions/s (pure Rust) | **met** |
+| Batch sizes 1, 16, 64, 256, 1024, 4096 scale well | 0.27M → 12.2M → 8.9M decisions/s; ns/decision 3653 → 82 → 112 | see tables |
+
+Run-to-run numbers vary by roughly ±30% on this shared WSL2 host; the
+ordering and the margin over the targets are consistent across runs.
+
+## Tests and correctness
+
+```bash
+cargo test --release -p briscola-core     # 24 Rust rule/invariant tests
+pytest -q                                 # 80 pytest tests
+python scripts/smoke.py                   # quick end-to-end script
+```
+
+What is covered:
+
+- **`tests/test_reference_vs_rust.py`** — 50,000 full games (2,000,000
+  decisions) played through both the pure-Python reference and the Rust
+  engine with identical seeds and identical recorded action sequences. After
+  every decision it compares the complete 171-float observation **byte-exact**,
+  the legal mask, points, trick winner, done, next seat, rewards, and the final
+  result. It also checks `sample_games` ("random" and "greedy") against the
+  reference game-by-game.
+- **`tests/test_rules.py`** — each trick-resolution branch (both trumps,
+  leader-trump, follower-trump, follow-suit stronger/weaker, off-suit,
+  equal-strength off-suit, seat-1 leading), no follow-suit obligation, winner
+  draws first then loser, exposed briscola drawn last after trick 17, no draws
+  in tricks 18–20, 60–60 tie via a crafted final trick and via a real random
+  game, exhaustive trick-table check, card/point conservation over full games.
+  The crafted scenarios run on the reference *and* on the real Rust engine via
+  `set_state`.
+- **`tests/test_batch.py`** — Step contract (shapes/dtypes/values), same-seed
+  reproducibility (both reward modes, auto-reset on/off), reset with explicit
+  seeds, slot independence from other slots' actions and from batch size
+  (300-step traces across multiple auto-resets), auto-reset terminal/fresh-game
+  semantics checked against the reference deal, `auto_reset=False` terminal
+  behavior, invalid-action errors naming the env index with no state change,
+  rewards zero-sum and nonzero only on done, mask == hand, privileged view
+  consistency, greedy policy agreement, `step_engine` == `step`.
+- **`tests/test_obs.py`** — layout constants, observation equality against the
+  reference at every offset and step, byte-identical observations for states
+  with identical public information but different opponent hands/stock orders,
+  exposed-briscola block before/after the briscola is drawn.
+- **`tests/test_fuzz.py`** — 1500 steps × 64 envs (96,000 decisions) of random
+  legal play checking obs/mask/state invariants every step and bit-level card
+  conservation every 10 steps, plus 20,000-game `sample_games` runs for both
+  policies.
+- **`tests/test_wrappers.py`** — `SelfPlayEnv` trajectories replayed against a
+  fresh `VecBriscola`, `BriscolaGymEnv` full episodes (both opponents, both
+  reward modes), seed determinism, callable opponents, illegal actions, render;
+  PettingZoo AEC wrapper including `pettingzoo.test.api_test` and a rollout
+  compared step-by-step to the reference; `Game` facade compared to the
+  reference over full games, JSON round-trips (mid-game and terminal),
+  rendering, card parsing, and a real 60–60 tie.
+
+The Rust core additionally has unit tests for the same rule branches and
+batch invariants (`crates/briscola-core/tests/rules.rs`).
+
+## Repository layout
+
+```
+crates/
+  briscola-core/          pure Rust: cards.rs, rng.rs, env.rs, vec.rs, sample.rs, render.rs
+    examples/bench_core.rs
+    tests/rules.rs
+  briscola-py/            PyO3 + numpy bindings (crate _briscolavec)
+python/briscola_vec/      Python package
+  __init__.py  obs.py  vec_env.py  policies.py  selfplay.py  gym_env.py
+  pettingzoo_env.py  game.py  cards.py
+tests/                    pytest suite + reference.py (pure-Python oracle)
+benchmarks/bench.py       throughput benchmark; results/ holds saved runs
+examples/random_selfplay.py
+scripts/smoke.py
+docs/                     rules.md, obs.md, api.md, game.md
+```
+
+## Limitations and scope
+
+- **2-player Briscola only** in v1. 4-player partnership Briscola and Briscola
+  Chiamata are out of scope. The core is structured to allow them later:
+  `EnvState` is a fixed-size `Copy` struct, trick resolution is a data table
+  (`cards.rs`), and the batch layer only assumes per-slot state and an
+  `encode_obs` function.
+- **Observation encoding v1 is fixed** at 171 floats. Changing it requires
+  bumping `OBS_VERSION` and updating `crates/briscola-core/src/vec.rs`,
+  `python/briscola_vec/obs.py` and `docs/obs.md`.
+- **No training code** is included — this is a simulator plus thin wrappers.
+  `privileged()` exists for critics/debugging; it is not a policy input.
+- **`Game` facade**: single game per object, plain-text render, full-information
+  positions, no networking/session layer, no graphics.
+- **Benchmark machine**: numbers are from one WSL2 laptop; absolute numbers
+  will differ on other hardware, but the API and scaling behavior carry over.
+- **Gymnasium's generic `check_env`** is not applicable to `BriscolaGymEnv`
+  because it samples unmasked actions, while the env rejects illegal actions
+  with `ValueError` by design (use `action_mask()` / `info["mask"]`).
+
+## License
+
+MIT — see [LICENSE](LICENSE).

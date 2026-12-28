@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+build/
+dist/
+
+# Rust
+target/
+**/*.rs.bk
+
+# Compiled extension modules (built by maturin)
+*.so
+*.pyd
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/

@@ -1,0 +1,67 @@
+"""briscola_vec: fast, vectorized 2-player Briscola simulator for RL and beyond.
+
+Main entry points
+-----------------
+* :class:`VecBriscola` -- batched NumPy environment driven by a Rust core.
+* :class:`SelfPlayEnv` -- two-policy batched self-play rollout driver.
+* :class:`BriscolaGymEnv` -- single-agent Gymnasium wrapper (seat 0).
+* :class:`Game` -- imperative single-game facade for non-RL use (bots, web
+  backends, analysis, replays, JSON persistence).
+* :func:`sample_games` -- one-shot Rust fast path for bulk random/greedy games.
+"""
+
+from .cards import (
+    NUM_CARDS,
+    NUM_SUITS,
+    RANK_NAMES,
+    SUITS,
+    TOTAL_POINTS,
+    Card,
+    card_name,
+    card_points,
+    card_strength,
+    card_suit,
+    parse_card,
+)
+from .game import Event, Game, Position
+from .gym_env import BriscolaGymEnv
+from .obs import LAYOUT, OBS_DIM, OBS_VERSION, describe_layout, layout_dict
+from .pettingzoo_env import BriscolaAECEnv
+from .policies import GreedyPolicy, RandomPolicy, greedy_from_obs
+from .selfplay import SelfPlayEnv, Trajectory
+from .vec_env import EngineStep, Step, VecBriscola, sample_games
+
+__version__ = "0.1.0"
+
+__all__ = [
+    "VecBriscola",
+    "Step",
+    "EngineStep",
+    "SelfPlayEnv",
+    "Trajectory",
+    "BriscolaGymEnv",
+    "BriscolaAECEnv",
+    "Game",
+    "Position",
+    "Event",
+    "Card",
+    "RandomPolicy",
+    "GreedyPolicy",
+    "greedy_from_obs",
+    "sample_games",
+    "OBS_DIM",
+    "OBS_VERSION",
+    "LAYOUT",
+    "describe_layout",
+    "layout_dict",
+    "NUM_CARDS",
+    "NUM_SUITS",
+    "SUITS",
+    "RANK_NAMES",
+    "TOTAL_POINTS",
+    "card_name",
+    "card_points",
+    "card_strength",
+    "card_suit",
+    "parse_card",
+]

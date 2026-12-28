@@ -1,0 +1,46 @@
+[build-system]
+requires = ["maturin>=1.5,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "briscola-vec"
+version = "0.1.0"
+description = "Fast, vectorized, self-contained 2-player Briscola simulator for reinforcement learning (Rust core + NumPy bindings)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "amarincioni" }]
+keywords = ["briscola", "reinforcement-learning", "simulator", "cards", "gymnasium", "rust"]
+classifiers = [
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = ["numpy>=1.23"]
+
+[project.optional-dependencies]
+gym = ["gymnasium>=0.29"]
+pettingzoo = ["pettingzoo>=1.24"]
+dev = ["maturin>=1.5", "pytest>=7.0", "numpy>=1.23", "gymnasium>=0.29", "pettingzoo>=1.24"]
+
+[project.urls]
+Homepage = "https://github.com/amarincioni/briscola-vec"
+Repository = "https://github.com/amarincioni/briscola-vec"
+Issues = "https://github.com/amarincioni/briscola-vec/issues"
+
+[tool.maturin]
+manifest-path = "crates/briscola-py/Cargo.toml"
+python-source = "python"
+module-name = "briscola_vec._briscolavec"
+features = ["pyo3/extension-module"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+filterwarnings = ["ignore::DeprecationWarning"]
