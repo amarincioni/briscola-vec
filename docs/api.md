@@ -1,4 +1,4 @@
-# API reference (`briscola_vec`, v0.2.0)
+# API reference (`briscola_vec`, v1.0.0)
 
 All array shapes below use `n = num_envs`; `obs_dim = 171` (see
 [obs.md](obs.md)).
@@ -111,6 +111,70 @@ on other slots, their actions or the batch size.
 
 Read-only properties: `num_envs`, `obs_dim` (=171), `obs_version` (=1),
 `seed`, `reward`, `auto_reset`.
+
+## `TorchBriscola` — CUDA environment
+
+```python
+import torch
+from briscola_vec import TorchBriscola, TorchStep
+
+class TorchBriscola:
+    def __init__(self, num_envs: int, seed: int = 0, reward: str = "win",
+                 auto_reset: bool = True, device="cuda", debug: bool = False,
+                 build_dir: str | None = None): ...
+    def reset(self, seeds: Sequence[int] | None = None) -> TorchStep: ...
+    def step(self, actions: torch.Tensor) -> TorchStep: ...
+```
+
+Device-resident CUDA twin of `VecBriscola` (requires `torch` with CUDA and a
+CUDA toolkit/nvcc + ninja to JIT-build the extension on first use; cached in
+`~/.cache/briscola_vec_cuda` or `build_dir` / `BRISCOLA_CUDA_BUILD_DIR`).
+Same constructor validation, seed derivation, deals, rules, observation
+layout, reward modes, auto-reset semantics and slot independence as the CPU
+engine; the full torch extension source is
+`python/briscola_vec/_cuda_src/briscola_cuda.cu`.
+
+`TorchStep` (all fields are CUDA tensors on `device`):
+
+| Field | Shape / dtype | Notes |
+|---|---|---|
+| `obs` | `float32 [n, 171]` | identical encoding to `Step.obs` |
+| `mask` | `bool [n, 40]` | legal cards |
+| `next_seat` | `uint8 [n]` | acting seat; `2` = no seat. Alias: `step.seat` |
+| `done` | `bool [n]` | terminal flag (auto-reset returns fresh `obs`/`mask`/`next_seat`) |
+| `rewards` | `float32 [n, 2]` | same reward modes as CPU |
+| `points` | `int16 [n, 2]` | `uint16` does not exist in PyTorch 2.2; values 0..120 |
+| `trick_winner` | `uint8 [n]` | winner of the trick completed by this step, or `2` |
+
+- **`step(actions)`**: `actions` must be an integer CUDA tensor of shape `[n]`
+  on the env device (`int64`; other integer dtypes are cast on device).
+  NumPy/CPU arrays are accepted and copied to device for convenience, but the
+  zero-transfer path requires device tensors. Two kernels launch on the
+  current torch CUDA stream: one thread-per-slot state update and one
+  warp-per-slot observation/mask encode. Nothing is copied to the host.
+- **Output buffers**: outputs are views into one of two preallocated device
+  buffers; the previous `TorchStep` stays valid until the same buffer is
+  reused (two calls later). Copy values you need to keep.
+- **`debug`**: with `debug=True`, a validate kernel runs first and the host
+  syncs error flags, raising `ValueError` with the same messages as the CPU
+  engine *before* mutating any slot. With `debug=False` (default, fast) there
+  is no sync; illegal actions leave their slot unchanged in memory but are
+  not reported.
+- **Other methods**: `reset(seeds=None)` (same seed rules as CPU),
+  `observe() -> (obs, mask, next_seat)`, `greedy_actions() -> int64 [n] CUDA`
+  (greedy card id per slot, 255 if no seat acts), `privileged()` (dict of CUDA
+  tensors: `opp_hand bool[n,40]`, `stock_order uint8[n,34]`,
+  `stock_len uint8[n]`, `next_seat uint8[n]`), and `full_state()` (host
+  NumPy dict with the same keys/dtypes as `VecBriscola.full_state()`; debug
+  and parity testing only, forces a sync).
+- **Read-only properties**: `num_envs`, `obs_dim`, `obs_version`, `seed`,
+  `reward`, `auto_reset`, `device`, `debug`.
+- **Not implemented**: `set_state`, `render`, `step_engine`; use the CPU
+  `VecBriscola` for custom positions/debug rendering.
+- **Training**: `scripts/train_ppo.py --env-device cuda` runs the whole
+  rollout and PPO update on device (device rollout buffers, GPU sampling,
+  GPU snapshot/league opponents, GPU GAE, GPU minibatch updates); see
+  [../TRAINING.md](../TRAINING.md).
 
 ## `sample_games(n, seed=0, policy="random")`
 
@@ -225,7 +289,7 @@ wrapper passes `pettingzoo.test.api_test`.
 
 | Thing | Current value | When it changes |
 |---|---|---|
-| Package version (`briscola_vec.__version__`, `pyproject.toml`, `Cargo.toml`) | `0.2.0` (semver) | Backward-compatible additions → minor bump (0.2 → 0.3); breaking changes → 0.x minor before 1.0, major after |
+| Package version (`briscola_vec.__version__`, `pyproject.toml`, `Cargo.toml`) | `1.0.0` (semver) | Backward-compatible additions → minor bump (1.0 → 1.1); breaking changes → major |
 | Policy observation encoding (`OBS_VERSION`, `OBS_DIM`) | `1` / `171` | Any change to the layout; checked at import time against the compiled extension |
 | `Game` JSON state (`STATE_VERSION`, `"version"` key) | `1` | Any change to `Game.to_dict()` / `from_dict()` |
 | Gymnasium env id (`GYM_ENV_ID`) | `BriscolaVec-v0` | Gymnasium convention: bump `-vN` when the env's observation, action space, reward semantics, termination or dynamics change; the class itself is also importable directly |
@@ -233,8 +297,11 @@ wrapper passes `pettingzoo.test.api_test`.
 | Rules | [rules.md](rules.md) | Authoritative; a rule change is a breaking change |
 
 The observation layout, rules and seeds did not change between 0.1.0 and
-0.2.0; 0.2.0 added the two dense reward modes, `observe()`, the
-`BriscolaVec-v0` Gymnasium registration and the rule-audit tooling.
+1.0.0. 0.2.0 added the two dense reward modes, `observe()`, the
+`BriscolaVec-v0` Gymnasium registration and the rule-audit tooling. 1.0.0 adds
+the optional CUDA backend (`TorchBriscola`, `TorchStep`), the CUDA parity
+tests and benchmark, the fully-GPU training path in `scripts/train_ppo.py`
+(`--env-device cuda`), training/arena docs and the `gpu` extra.
 
 ## Single-game facade for non-RL use
 

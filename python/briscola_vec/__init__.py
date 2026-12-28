@@ -2,7 +2,9 @@
 
 Main entry points
 -----------------
-* :class:`VecBriscola` -- batched NumPy environment driven by a Rust core.
+* :class:`VecBriscola` -- batched NumPy environment driven by a Rust CPU core.
+* :class:`TorchBriscola` -- CUDA/GPU twin of ``VecBriscola``: device-resident
+  state and torch tensor outputs (requires torch and a CUDA toolkit).
 * :class:`SelfPlayEnv` -- two-policy batched self-play rollout driver.
 * :class:`BriscolaGymEnv` -- single-agent Gymnasium wrapper (seat 0).
 * :class:`Game` -- imperative single-game facade for non-RL use (bots, web
@@ -29,6 +31,7 @@ from .obs import LAYOUT, OBS_DIM, OBS_VERSION, describe_layout, layout_dict
 from .pettingzoo_env import BriscolaAECEnv
 from .policies import GreedyPolicy, RandomPolicy, greedy_from_obs
 from .selfplay import SelfPlayEnv, Trajectory
+from .cuda_env import TorchBriscola, TorchStep
 from .vec_env import (
     DENSE_REWARD_MODES,
     REWARD_MODES,
@@ -39,10 +42,12 @@ from .vec_env import (
     sample_games,
 )
 
-__version__ = "0.2.0"
+__version__ = "1.0.0"
 
 __all__ = [
     "VecBriscola",
+    "TorchBriscola",
+    "TorchStep",
     "Step",
     "EngineStep",
     "SelfPlayEnv",

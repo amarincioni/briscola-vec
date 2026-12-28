@@ -17,15 +17,26 @@ game backends).
 - **Python package** (`python/briscola_vec`): `VecBriscola`, `SelfPlayEnv`,
   `BriscolaGymEnv`, an optional PettingZoo AEC wrapper, a non-RL `Game`
   facade, and `sample_games`.
+- **CUDA GPU backend** (`TorchBriscola`, `briscola_vec.cuda_env`): the same
+  environment with device-resident state, RNG, observations and outputs as
+  PyTorch CUDA tensors (`TorchStep`). One `step()` is one CUDA kernel launch
+  plus a warp-per-slot observation encode on the current torch stream — no
+  host copies or synchronisation in the training path. A C++/CUDA extension is
+  JIT-compiled on first use (`nvcc` + `torch` + `ninja`).
 - **Correctness first**: a dead-simple pure-Python oracle in `tests/reference.py`
   is cross-checked against the Rust engine over **50,000 full games
   (2,000,000 decisions)** — every observation float, mask, trick winner,
-  point total, draw, reward and final result.
-- **Throughput**: in this environment, the Python `step()` API with full
-  observations and info arrays runs at **~9–15M decisions/s (~230–385k full
-  games/s)** for batch sizes 64–4096 (13.05M decisions/s at batch 1024 in the
-  saved run; 8–15M across runs); engine-only in pure Rust runs at
-  **~32–44M decisions/s**.
+  point total, draw, reward and final result. The CUDA backend is checked
+  against the Rust engine on every step and on full game state
+  (`tests/test_cuda.py`, 16 tests across all reward modes and auto-reset
+  settings).
+- **Throughput**: CPU — the Python `step()` API with full observations and
+  info arrays runs at **~9–15M decisions/s (~230–385k full games/s)** for
+  batch sizes 64–4096 (13.05M decisions/s at batch 1024 in the saved run;
+  8–15M across runs); engine-only in pure Rust runs at **~32–44M
+  decisions/s**. GPU — `TorchBriscola.step()` reaches **~15–36M
+  decisions/s** on an RTX 3050 Ti laptop (2–16x the CPU path for batch
+  sizes 1024–65536; see [GPU environment benchmark](#gpu-environment-benchmark)).
 
 Everything below is measured; see [Benchmarks](#benchmarks).
 
@@ -55,7 +66,18 @@ pip install "git+https://github.com/amarincioni/briscola-vec.git"
 # 3) Optional extras
 pip install ".[gym]"          # gymnasium wrapper
 pip install ".[pettingzoo]"   # PettingZoo AEC wrapper (also installs gymnasium)
+pip install ".[gpu]"          # CUDA env backend: torch + ninja (see below)
 ```
+
+**GPU backend requirements**: an NVIDIA GPU with a working CUDA driver, a
+PyTorch build with CUDA (`torch.cuda.is_available() == True`), `ninja`, and a
+CUDA toolkit providing `nvcc` whose CUDA major version matches PyTorch (for
+example torch 2.2+cu121 with nvcc 12.4 works; the driver may be newer). The
+base install (Rust CPU engine) does **not** need torch or CUDA. The CUDA
+extension is compiled automatically the first time `TorchBriscola` is created
+(about a minute) and cached in `~/.cache/briscola_vec_cuda` (override with
+`BRISCOLA_CUDA_BUILD_DIR`). The PyTorch CUDA backend is optional and is not
+built by the maturin wheel.
 
 Quick smoke check without pytest: `python scripts/smoke.py`.
 
@@ -77,6 +99,52 @@ print(step.points)                      # final points of the finished games, ro
 print(step.rewards)                     # terminal win rewards, e.g. [[ 1. -1.] [-1.  1.] ...]
 print(step.obs.shape, step.mask.shape)  # (4, 171) (4, 40) -- already the fresh games' initial state
 ```
+
+### GPU quickstart (CUDA)
+
+`TorchBriscola` is the GPU twin of `VecBriscola`: same arguments, same rules,
+same seeds/deals/trajectories, same observation layout and reward modes — but
+the state lives in GPU memory and every field of `TorchStep` is a CUDA
+`torch.Tensor`:
+
+```python
+import torch
+from briscola_vec import TorchBriscola
+
+env = TorchBriscola(num_envs=8192, seed=0, reward="win", device="cuda")
+step = env.reset()                      # TorchStep of CUDA tensors at initial state
+
+for _ in range(40):                     # all on device; no host copies
+    logits = ...                        # your policy network on `step.obs` / `step.mask`
+    actions = logits.masked_fill(~step.mask, -1e9).argmax(dim=1)  # int64 CUDA [n]
+    step = env.step(actions)            # one CUDA kernel + one encode kernel
+
+print(step.done)                        # CUDA bool [n]
+print(step.done.all().item())           # True (one host sync when you inspect)
+```
+
+`TorchStep` fields mirror `Step`: `obs float32 [n,171]`, `mask bool [n,40]`,
+`next_seat uint8 [n]`, `done bool [n]`, `rewards float32 [n,2]`,
+`points int16 [n,2]` (PyTorch 2.2 has no `uint16`), `trick_winner uint8 [n]`,
+plus the `seat` alias for `next_seat`. `step()` returns views into one of two
+preallocated output buffers; copy what you need to keep beyond two calls.
+`actions` must be a CUDA integer tensor of shape `[n]` on the env device
+(other integer dtypes are cast on device; CPU arrays are copied, which is
+fine for tests but defeats the zero-transfer path).
+
+GPU-specific notes:
+
+- **Errors**: by default (`debug=False`) there is no host sync; illegal
+  actions are ignored for that slot in memory but not reported. Pass
+  `debug=True` to validate on device, sync and raise the same `ValueError` as
+  `VecBriscola` **before** mutating any slot (slower; use in tests).
+- **Extra methods**: `observe()`, `greedy_actions()` (returns CUDA `int64`),
+  `privileged()` (CUDA tensors), and `full_state()` (copies to host NumPy;
+  debug/parity only).
+- **No `set_state`/`render` yet** on the GPU class; use the CPU `VecBriscola`
+  for those.
+- GPU training is wired into `scripts/train_ppo.py --env-device cuda`; see
+  [TRAINING.md](TRAINING.md) for the fully device-resident PPO path.
 
 A tiny self-play example (`examples/random_selfplay.py`) with two batched
 policies, one per seat:
@@ -103,6 +171,10 @@ class VecBriscola:
     def reset(self, seeds: Sequence[int] | None = None) -> Step: ...
     def step(self, actions: np.ndarray) -> Step: ...   # one card decision per env slot
 ```
+
+The CUDA counterpart is `TorchBriscola(num_envs, seed=0, reward="win",
+auto_reset=True, device="cuda", debug=False)` returning `TorchStep`; its full
+reference is in [docs/api.md](docs/api.md#torchbriscola--cuda-environment).
 
 `Step` is a dataclass of NumPy arrays, one row per env, with no per-env Python
 objects:
@@ -270,7 +342,7 @@ computed from observed auto-reset events and matches. Raw outputs are in
 | Platform | Linux 6.18.58.1-microsoft-standard-WSL2 x86_64, 7.61 GiB RAM |
 | Python | CPython 3.12.16, NumPy 2.5.5 |
 | Rust | rustc 1.101.0 (release: `opt-level=3`, `lto="fat"`, `codegen-units=1`, `panic="abort"`) |
-| Package | briscola-vec 0.2.0, single thread |
+| Package | briscola-vec 1.0.0, single thread |
 
 ### Python `step()` API (full outputs = obs + mask + all info arrays)
 
@@ -289,6 +361,36 @@ memory bandwidth at 1024–4096 (writing `n × 171` float32 observations plus th
 mask and info arrays every step). In repeated runs on this WSL2 laptop, batch
 1024 full `step` measured between ~7.9M and ~14.6M decisions/s; the table
 above is one complete saved run, not a best-of.
+
+### GPU environment benchmark
+
+`TorchBriscola` (CUDA, RTX 3050 Ti Laptop 4 GB, sm_86, torch 2.2.2+cu121,
+nvcc 12.4, WSL2) vs the CPU Rust `VecBriscola` on the same machine. Full env
+stepping only (obs + mask + info), precomputed legal actions, GPU actions and
+outputs staying on device. Reproduce with:
+
+```bash
+.venv311/bin/python benchmarks/bench_cuda.py \
+    --sizes 1024,4096,8192,16384,32768,65536 --seconds 1.0 --steps 80
+```
+
+A separate training run was active on the machine during this measurement, so
+absolute CPU numbers are lower than the idle-machine table above; treat the
+ratio as the useful number.
+
+| n | CPU µs/step | CPU M decisions/s | GPU µs/step | GPU M decisions/s | GPU speedup |
+|---:|---:|---:|---:|---:|---:|
+| 1024 | 154.9 | 6.61 | 67.9 | 15.07 | 2.28x |
+| 4096 | 578.0 | 7.09 | 178.6 | 22.94 | 3.24x |
+| 8192 | 1380.6 | 5.93 | 226.8 | 36.12 | 6.09x |
+| 16384 | 3139.6 | 5.22 | 613.0 | 26.73 | 5.12x |
+| 32768 | 6798.5 | 4.82 | 926.9 | 35.35 | 7.33x |
+| 65536 | 31966.4 | 2.05 | 1934.9 | 33.87 | 16.52x |
+
+The CUDA path plateaus around ~35M decisions/s on this 4 GB laptop GPU
+(memory-bound on the 684-byte observation write per decision plus kernel
+launch overhead). Details and full-GPU PPO training numbers are in
+[`benchmarks/results/bench_cuda.md`](benchmarks/results/bench_cuda.md).
 
 ### Pure Rust core (`bench_core`, random-legal loop, no Python)
 
@@ -334,12 +436,21 @@ The rule-conformance testing infrastructure is described in detail in
 
 ```bash
 cargo test --release -p briscola-core     # 25 Rust rule/invariant tests
-pytest -q                                 # 96 pytest tests (incl. 50,000-game oracle cross-check)
+pytest -q                                 # 96 CPU tests (+16 CUDA tests when a GPU/torch is available)
+pytest tests/test_cuda.py -q              # CUDA parity tests (16; skipped without CUDA)
 python scripts/verify_rules.py            # standalone rule audit: 42 checks, ~7 s
 python scripts/verify_rules.py --quick    # shorter audit for CI, ~2 s
 python scripts/smoke.py                   # quick end-to-end script
 make test verify smoke bench              # shortcuts, see `make help`
 ```
+
+**CUDA tests** (`tests/test_cuda.py`, run with a CUDA-enabled torch, e.g.
+`.venv311/bin/python -m pytest tests/test_cuda.py -q`) check parity with the
+CPU Rust engine step-by-step and on the full internal state over random
+trajectories for all four reward modes × auto-reset on/off, explicit seeds
+(including `2**64-1`), determinism, slot independence, greedy/privileged
+outputs, debug-mode `ValueError` atomicity, input validation, and `observe()`.
+They are skipped automatically when torch or CUDA is unavailable.
 
 The audit (`scripts/verify_rules.py [--games N] [--json out.json]`) re-checks
 the rules independently of pytest and prints a `[PASS]`/`[FAIL]` line with
@@ -411,14 +522,20 @@ crates/
   briscola-py/            PyO3 + numpy bindings (crate _briscolavec)
 python/briscola_vec/      Python package
   __init__.py  obs.py  vec_env.py  policies.py  selfplay.py  gym_env.py
-  pettingzoo_env.py  game.py  cards.py
+  pettingzoo_env.py  game.py  cards.py  cuda_env.py
+  _cuda_src/briscola_cuda.cu   CUDA kernel + torch C++ extension source
 tests/                    pytest suite + reference.py (pure-Python oracle) + helpers.py
+  test_cuda.py            CUDA-backend parity tests (skipped without CUDA)
 benchmarks/bench.py       throughput benchmark; results/ holds saved runs
+benchmarks/bench_cuda.py  CPU vs CUDA environment throughput benchmark
 examples/random_selfplay.py
+scripts/train_ppo.py      self-play/league PPO trainer (CPU or GPU env)
 scripts/smoke.py          quick end-to-end smoke script
 scripts/verify_rules.py   standalone rule audit (42 checks, JSON export)
+arena/                    optional FastAPI web UI/API to play against checkpoints
 docs/                     rules.md, obs.md, pomdp.md, api.md, game.md,
                           testing.md, showcase_prompt.md
+TRAINING.md               training guide (CPU and fully-GPU PPO paths)
 Makefile                  install / build / test / verify / smoke / bench shortcuts
 ```
 
@@ -432,9 +549,24 @@ Makefile                  install / build / test / verify / smoke / bench shortc
 - **Observation encoding v1 is fixed** at 171 floats. Changing it requires
   bumping `OBS_VERSION` and updating `crates/briscola-core/src/vec.rs`,
   `python/briscola_vec/obs.py` and `docs/obs.md`.
-- **No training code** is included — this is a simulator plus thin wrappers.
+- **Training code**: `scripts/train_ppo.py` (documented in
+  [TRAINING.md](TRAINING.md)) trains a masked actor-critic with self-play/league
+  PPO on either the CPU Rust env or the CUDA env (`--env-device cuda`).
   `privileged()` exists for critics/debugging; it is not a policy input.
-- **Versioning**: package semver is `0.2.0`; the observation layout is
+- **GPU backend scope**: `TorchBriscola` covers `reset`, `step`, `observe`,
+  `greedy_actions`, `privileged` and `full_state`; it does not implement
+  `set_state`/`render` (use CPU `VecBriscola`), returns `points` as `int16`,
+  requires torch + CUDA toolkit at first use, and its fast path does not
+  report illegal actions (use `debug=True`). GPU trajectories match CPU
+  step-for-step for the same seeds/actions, but stochastic policy sampling and
+  random-opponent draws use the torch CUDA RNG, so full training runs are not
+  bit-identical between the CPU and GPU env paths.
+- **GPU performance caveat**: with small MLPs the eager PyTorch rollout is
+  dominated by kernel launch/dispatch overhead (more so on WSL2), so the
+  end-to-end training speedup at small batches is modest; the GPU env pays off
+  at batch sizes of several thousand and beyond, or when using CUDA graphs /
+  larger `--minibatch`.
+- **Versioning**: package semver is `1.0.0`; the observation layout is
   `OBS_VERSION = 1` (unchanged since 0.1.0); Gymnasium id is `BriscolaVec-v0`.
   See [docs/api.md](docs/api.md#versioning).
 - **`Game` facade**: single game per object, plain-text render, full-information

@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Briscola Arena</title>
+<style>
+  :root {
+    --bg: #0f172a; --panel: #1e293b; --panel2: #273449; --text: #e2e8f0;
+    --muted: #94a3b8; --accent: #f59e0b; --good: #22c55e; --bad: #ef4444;
+    --table: #14532d; --card-bg: #fffdf5; --card-text: #0f172a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg); color: var(--text); min-height: 100vh;
+  }
+  header {
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    padding: 10px 14px; background: var(--panel); border-bottom: 1px solid #334155;
+    position: sticky; top: 0; z-index: 10;
+  }
+  header h1 { font-size: 1.05rem; margin: 0 8px 0 0; color: var(--accent); white-space: nowrap; }
+  header .spacer { flex: 1 1 auto; }
+  select, button {
+    font: inherit; border-radius: 8px; border: 1px solid #475569;
+    background: var(--panel2); color: var(--text); padding: 8px 10px;
+  }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); color: #1c1917; border-color: var(--accent); font-weight: 700; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  main { max-width: 920px; margin: 0 auto; padding: 12px; display: grid; gap: 12px; }
+  .status-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+  .pill { background: var(--panel); border: 1px solid #334155; border-radius: 999px; padding: 5px 11px; font-size: .86rem; }
+  #status { font-weight: 600; }
+  .win { color: var(--good); } .loss { color: var(--bad); } .tie { color: var(--accent); }
+  .table {
+    background: radial-gradient(circle at 50% 25%, #166534, var(--table));
+    border: 2px solid #052e16; border-radius: 16px; padding: 14px; min-height: 360px;
+    display: flex; flex-direction: column; gap: 10px; justify-content: space-between;
+  }
+  .zone { display: flex; flex-direction: column; gap: 7px; align-items: center; }
+  .zone-label { font-size: .78rem; color: #bbf7d0; text-transform: uppercase; letter-spacing: .06em; }
+  .hand { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; min-height: 122px; align-items: center; }
+  .card {
+    width: 62px; height: 120px; border-radius: 6px; background: var(--card-bg); color: var(--card-text);
+    border: 1px solid #cbd5e1; box-shadow: 0 3px 8px rgba(0,0,0,.4); position: relative;
+    overflow: hidden; user-select: none; padding: 0; flex: 0 0 auto;
+  }
+  .card img { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+  button.card { padding: 0; transition: transform .12s ease, box-shadow .12s ease; }
+  button.card:not(:disabled):hover { transform: translateY(-6px); box-shadow: 0 8px 15px rgba(0,0,0,.45); }
+  button.card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .card .pts {
+    position: absolute; top: 3px; right: 3px; font-size: .62rem; line-height: 1;
+    color: #7c2d12; font-weight: 800; background: rgba(255,251,235,.95);
+    border: 1px solid #d97706; border-radius: 5px; padding: 2px 3px;
+  }
+  .card.back { background: #1e3a8a; border-color: #1e3a8a; }
+  .table-center { display: flex; gap: 18px; align-items: center; justify-content: center; flex-wrap: wrap; }
+  .slot { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .slot .slot-label { font-size: .72rem; color: #bbf7d0; }
+  .empty-slot { width: 62px; height: 120px; border: 2px dashed rgba(187,247,208,.35); border-radius: 6px; }
+  .log-panel { background: var(--panel); border: 1px solid #334155; border-radius: 12px; padding: 10px 12px; max-height: 190px; overflow-y: auto; font-size: .85rem; }
+  .log-line { padding: 3px 0; border-bottom: 1px solid #33415577; }
+  .log-line:last-child { border-bottom: 0; }
+  .history-draw { color: var(--muted); }
+  .suit-word { font-weight: 600; }
+  .modal { position: fixed; inset: 0; z-index: 50; background: rgba(2,6,23,.8); padding: 14px; overflow-y: auto; }
+  .modal.hidden { display: none; }
+  .modal-panel { background: var(--panel); border: 1px solid #475569; border-radius: 14px; max-width: 980px; width: 100%; margin: 0 auto; padding: 14px; }
+  .modal-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+  .modal-head h2 { font-size: 1rem; margin: 0; color: var(--accent); }
+  .modal-note { color: var(--muted); font-size: .8rem; margin: 0 0 10px; line-height: 1.35; }
+  .modal-note a { color: #93c5fd; }
+  .deck-suit { margin-top: 12px; }
+  .deck-suit h3 { font-size: .86rem; margin: 0 0 6px; display: flex; align-items: baseline; gap: 8px; }
+  .deck-suit h3 small { color: var(--muted); font-weight: 400; }
+  .deck-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 10px; }
+  .deck-item { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+  .deck-item .card { width: 58px; height: 113px; box-shadow: 0 2px 5px rgba(0,0,0,.35); }
+  .deck-cap { font-size: .62rem; color: var(--muted); text-align: center; line-height: 1.15; }
+  @media (min-width: 700px) {
+    .card { width: 70px; height: 136px; } .empty-slot { width: 70px; height: 136px; }
+    .hand { min-height: 138px; }
+    .deck-item .card { width: 64px; height: 125px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>🃏 Briscola Arena</h1>
+  <select id="modelSelect" title="Opponent model"></select>
+  <select id="seatSelect" title="Your seat">
+    <option value="0">Seat 0</option>
+    <option value="1">Seat 1</option>
+  </select>
+  <button id="newGameBtn" class="primary">New game</button>
+  <span class="spacer"></span>
+  <button id="deckBtn" title="Show the 40-card Piacentine deck used in Marche">Mazzo piacentino</button>
+  <button id="resignBtn">Resign</button>
+</header>
+<main>
+  <div class="status-row">
+    <span id="status">Loading…</span>
+    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <span class="pill" id="scorePill">You 0 — 0 Model</span>
+      <span class="pill" id="trickPill">Trick 1 / 20</span>
+      <span class="pill" id="stockPill">Stock 34</span>
+    </div>
+  </div>
+  <div class="table">
+    <div class="zone">
+      <div class="zone-label" id="modelLabel">Model</div>
+      <div class="hand" id="modelHand"></div>
+    </div>
+    <div class="table-center">
+      <div class="slot">
+        <div class="slot-label">Briscola (trump)</div>
+        <div id="briscolaCard"></div>
+      </div>
+      <div class="slot">
+        <div class="slot-label">Table</div>
+        <div id="tableCard"></div>
+      </div>
+    </div>
+    <div class="zone">
+      <div class="zone-label" id="youLabel">You</div>
+      <div class="hand" id="yourHand"></div>
+    </div>
+  </div>
+  <div class="log-panel" id="log"></div>
+</main>
+
+<div id="deckModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="deckTitle">
+  <div class="modal-panel">
+    <div class="modal-head">
+      <h2 id="deckTitle">Mazzo piacentino — carte usate nelle Marche</h2>
+      <button id="deckClose">Chiudi</button>
+    </div>
+    <p class="modal-note">
+      Nelle Marche si gioca con le <strong>carte piacentine</strong>: 40 carte, semi italiani
+      (Denari, Coppe, Spade, Bastoni) e figure a due teste (Fante, Cavallo, Re).
+      Il numero in alto a destra è il valore ai fini della Briscola.<br>
+      Illustrazioni: <a href="https://en.wikipedia.org/wiki/File:Carte_piacentine_al_completo.jpg"
+      target="_blank" rel="noopener">“Carte piacentine al completo”</a> di Florixc,
+      pubblico dominio (Wikimedia Commons).
+    </p>
+    <div id="deckBody"></div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+
+// ---------------------------------------------------------------------------
+// Piacentine deck (the traditional deck used in Marche)
+// Card faces: public-domain scan "Carte piacentine al completo" by Florixc
+// (Wikimedia Commons), split into 40 crops under /cards/card_XX.jpg.
+// ---------------------------------------------------------------------------
+const SUITS = ["Denari", "Coppe", "Spade", "Bastoni"];
+const SUIT_LABEL = { Denari: "Denari (Ori)", Coppe: "Coppe", Spade: "Spade", Bastoni: "Bastoni" };
+const SUIT_PLURAL = { Denari: "monete", Coppe: "coppe", Spade: "spade", Bastoni: "bastoni" };
+const RANKS = ["A", "3", "K", "Q", "J", "7", "6", "5", "4", "2"];
+const SUIT_COLOR = { Denari: "#b45309", Coppe: "#b91c1c", Spade: "#1e3a8a", Bastoni: "#15803d" };
+const RANK = {
+  A: { it: "Asso", pts: 11 },
+  "3": { it: "Tre", pts: 10 },
+  K: { it: "Re", pts: 4 },
+  Q: { it: "Cavallo", pts: 3 },
+  J: { it: "Fante", pts: 2 },
+  "7": { it: "Sette", pts: 0 },
+  "6": { it: "Sei", pts: 0 },
+  "5": { it: "Cinque", pts: 0 },
+  "4": { it: "Quattro", pts: 0 },
+  "2": { it: "Due", pts: 0 },
+};
+
+function cardFromId(id) {
+  const suit = SUITS[Math.floor(id / 10)];
+  const rank = RANKS[id % 10];
+  return { id, suit, rank, points: RANK[rank].pts, name: `${RANK[rank].it} di ${suit}` };
+}
+
+function cardNameIt(card) {
+  return `${RANK[card.rank].it} di ${card.suit}`;
+}
+
+function cardImageUrl(card) {
+  return `/cards/card_${String(card.id).padStart(2, "0")}.jpg`;
+}
+
+function cardBackSVG() {
+  const pid = `backpat-${Math.random().toString(36).slice(2)}`;
+  return `
+    <svg viewBox="0 0 100 165" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Carta coperta">
+      <defs>
+        <pattern id="${pid}" width="10" height="10" patternUnits="userSpaceOnUse">
+          <path d="M0 0L10 10M10 0L0 10" stroke="#60a5fa" stroke-width=".8" opacity=".45"/>
+        </pattern>
+      </defs>
+      <rect x="2.2" y="2.2" width="95.6" height="160.6" rx="6" fill="#1e3a8a" stroke="#93c5fd" stroke-width="1.2"/>
+      <rect x="7" y="7" width="86" height="151" rx="4" fill="url(#${pid})" stroke="#93c5fd" stroke-width="1.3"/>
+      <path d="M50 25 L77 82.5 L50 140 L23 82.5Z" fill="#172554" stroke="#bfdbfe" stroke-width="1.4"/>
+      <path d="M50 36 L66 82.5 L50 129 L34 82.5Z" fill="#1d4ed8" stroke="#dbeafe" stroke-width="1"/>
+      <circle cx="50" cy="82.5" r="7.2" fill="#facc15" stroke="#92400e" stroke-width="1"/>
+      <path d="M50 76.2 L51.9 80.9 L57 81.3 L53 84.3 L54.4 89.2 L50 86.4 L45.6 89.2 L47 84.3 L43 81.3 L48.1 80.9Z" fill="#7c2d12"/>
+      <circle cx="12" cy="12" r="2" fill="#facc15"/><circle cx="88" cy="12" r="2" fill="#facc15"/>
+      <circle cx="12" cy="153" r="2" fill="#facc15"/><circle cx="88" cy="153" r="2" fill="#facc15"/>
+    </svg>`;
+}
+
+function cardEl(card, { clickable = false, back = false } = {}) {
+  if (back) {
+    const d = document.createElement("div");
+    d.className = "card back";
+    d.innerHTML = cardBackSVG();
+    d.title = "Carta coperta";
+    return d;
+  }
+  const el = document.createElement(clickable ? "button" : "div");
+  el.className = "card";
+  el.title = `${cardNameIt(card)} · ${card.points} ${card.points === 1 ? "punto" : "punti"}`;
+  el.setAttribute("aria-label", el.title);
+  const img = document.createElement("img");
+  img.src = cardImageUrl(card);
+  img.alt = cardNameIt(card);
+  img.draggable = false;
+  el.appendChild(img);
+  if (card.points > 0) {
+    const pts = document.createElement("span");
+    pts.className = "pts";
+    pts.textContent = `${card.points}`;
+    el.appendChild(pts);
+  }
+  if (clickable) {
+    el.disabled = !(state && state.your_turn && state.legal_ids.includes(card.id));
+    el.addEventListener("click", () => playCard(card.id));
+  }
+  return el;
+}
+
+// ---------------------------------------------------------------------------
+// Game UI
+// ---------------------------------------------------------------------------
+let gameId = null;
+let state = null;
+
+function render() {
+  if (!state) return;
+  const done = state.done;
+  const outcome = state.outcome;
+  $("scorePill").textContent = `You ${state.scores.you} — ${state.scores.model} ${state.model}`;
+  $("trickPill").textContent = `Trick ${state.trick_number} / 20`;
+  $("stockPill").textContent = `Stock ${state.stock_count}`;
+  $("modelLabel").textContent = `${state.model} (seat ${state.model_seat}) · ${state.opponent_hand_count} cards`;
+  $("youLabel").textContent = `You (seat ${state.human_seat})`;
+  const status = $("status");
+  if (done) {
+    status.className = outcome === "win" ? "win" : outcome === "loss" ? "loss" : "tie";
+    status.textContent = outcome === "win" ? "🏆 You win!" : outcome === "loss" ? "💀 You lose" : "🤝 Tie 60–60";
+    $("resignBtn").disabled = true;
+  } else if (state.your_turn) {
+    status.className = "";
+    status.textContent = "Your turn — play a card";
+    $("resignBtn").disabled = false;
+  } else {
+    status.className = "";
+    status.textContent = "Model is playing…";
+    $("resignBtn").disabled = false;
+  }
+
+  // Opponent hand: hidden backs until the game ends
+  const mh = $("modelHand"); mh.innerHTML = "";
+  if (done && state.model_hand) {
+    state.model_hand.forEach(c => mh.appendChild(cardEl(c)));
+  } else {
+    for (let i = 0; i < state.opponent_hand_count; i++) mh.appendChild(cardEl(null, { back: true }));
+  }
+  // Briscola and table
+  const bc = $("briscolaCard"); bc.innerHTML = ""; bc.appendChild(cardEl(state.briscola));
+  const tc = $("tableCard"); tc.innerHTML = "";
+  if (state.table_card) tc.appendChild(cardEl(state.table_card));
+  else { const e = document.createElement("div"); e.className = "empty-slot"; tc.appendChild(e); }
+  // Your hand
+  const yh = $("yourHand"); yh.innerHTML = "";
+  state.your_hand.forEach(c => yh.appendChild(cardEl(c, { clickable: true })));
+
+  // History (public info only)
+  const log = $("log"); log.innerHTML = "";
+  state.history.forEach(ev => {
+    const div = document.createElement("div"); div.className = "log-line";
+    const who = ev.actor === "you" ? "You" : state.model;
+    const played = cardFromId(ev.card);
+    const col = SUIT_COLOR[played.suit];
+    let txt = `${ev.ply}. ${who} played <span class="suit-word" style="color:${col}">${cardNameIt(played)}</span>`;
+    if (ev.trick_winner !== null && ev.trick_winner !== undefined) {
+      const tw = ev.trick_winner === state.human_seat ? "You" : state.model;
+      txt += ` — ${tw} won the trick (${ev.points[0]}–${ev.points[1]})`;
+    }
+    if (ev.your_drawn) {
+      const drawn = cardFromId(ev.your_drawn.id);
+      txt += ` <span class="history-draw">· you drew <span style="color:${SUIT_COLOR[drawn.suit]}">${cardNameIt(drawn)}</span></span>`;
+    }
+    div.innerHTML = txt;
+    log.appendChild(div);
+  });
+  log.scrollTop = log.scrollHeight;
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`;
+    try { const j = await res.json(); msg = j.detail || msg; } catch (_) {}
+    throw new Error(msg);
+  }
+  return res.status === 204 ? null : res.json();
+}
+
+function showError(err) {
+  const s = $("status"); s.className = "loss"; s.textContent = "Error: " + err.message;
+}
+
+async function loadModels() {
+  const data = await api("/api/models");
+  const sel = $("modelSelect"); sel.innerHTML = "";
+  data.models.forEach(m => {
+    const opt = document.createElement("option");
+    opt.value = m.name;
+    opt.textContent = m.type === "checkpoint" ? `${m.name} (iter ${m.iteration ?? "?"})` : `${m.name} (baseline)`;
+    if (m.name === data.default) opt.selected = true;
+    sel.appendChild(opt);
+  });
+}
+
+async function newGame() {
+  try {
+    $("status").textContent = "Dealing…";
+    const body = {
+      model: $("modelSelect").value || null,
+      human_seat: parseInt($("seatSelect").value, 10),
+    };
+    const data = await api("/api/games?include_obs=false", { method: "POST", body: JSON.stringify(body) });
+    gameId = data.game_id;
+    state = data.state;
+    render();
+  } catch (e) { showError(e); }
+}
+
+async function playCard(cardId) {
+  if (!gameId || !state || !state.your_turn) return;
+  try {
+    $("status").textContent = "Playing…";
+    const data = await api(`/api/games/${gameId}/move?include_obs=false`, {
+      method: "POST", body: JSON.stringify({ card: cardId }),
+    });
+    state = data.state;
+    render();
+  } catch (e) { showError(e); }
+}
+
+async function resign() {
+  if (!gameId || !state || state.done) return;
+  try {
+    const data = await api(`/api/games/${gameId}/resign`, { method: "POST" });
+    state = data.state;
+    render();
+  } catch (e) { showError(e); }
+}
+
+function openDeck() {
+  const body = $("deckBody");
+  if (!body.childElementCount) {
+    SUITS.forEach(suit => {
+      const sec = document.createElement("section");
+      sec.className = "deck-suit";
+      const h = document.createElement("h3");
+      h.style.color = SUIT_COLOR[suit];
+      h.innerHTML = `${SUIT_LABEL[suit]} <small>${SUIT_PLURAL[suit]}</small>`;
+      sec.appendChild(h);
+      const grid = document.createElement("div");
+      grid.className = "deck-grid";
+      RANKS.forEach((rank, i) => {
+        const suitIdx = SUITS.indexOf(suit);
+        const c = cardFromId(suitIdx * 10 + i);
+        const item = document.createElement("div");
+        item.className = "deck-item";
+        item.appendChild(cardEl(c));
+        const cap = document.createElement("div");
+        cap.className = "deck-cap";
+        cap.textContent = `${RANK[rank].it} di ${suit}${c.points ? ` · ${c.points} pt` : ""}`;
+        item.appendChild(cap);
+        grid.appendChild(item);
+      });
+      sec.appendChild(grid);
+      body.appendChild(sec);
+    });
+  }
+  $("deckModal").classList.remove("hidden");
+}
+
+function closeDeck() { $("deckModal").classList.add("hidden"); }
+
+$("newGameBtn").addEventListener("click", newGame);
+$("resignBtn").addEventListener("click", resign);
+$("deckBtn").addEventListener("click", openDeck);
+$("deckClose").addEventListener("click", closeDeck);
+$("deckModal").addEventListener("click", (e) => { if (e.target === $("deckModal")) closeDeck(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDeck(); });
+loadModels().then(newGame).catch(showError);
+</script>
+</body>
+</html>

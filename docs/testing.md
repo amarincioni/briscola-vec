@@ -22,6 +22,18 @@ installs the package on Python 3.10 and 3.12, runs the full pytest suite
 (including the 50,000-game cross-check), `scripts/verify_rules.py --quick`,
 `scripts/smoke.py` and the example.
 
+### CUDA backend tests
+
+`tests/test_cuda.py` (run with `.venv311/bin/python -m pytest tests/test_cuda.py -q`;
+auto-skipped when torch/CUDA is unavailable) cross-checks `TorchBriscola`
+against the Rust engine: step outputs and full internal state over random
+trajectories for all four reward modes × auto-reset on/off, explicit seeds up
+to `2**64-1`, determinism and slot independence, `greedy_actions` /
+`privileged` / `observe` parity, input validation, and debug-mode `ValueError`
+atomicity (no slot mutated on error). The CUDA distribution and training
+script parity helpers are covered by the manual checks recorded in
+`benchmarks/results/bench_cuda.md`.
+
 ## The layers
 
 ### 1. Pure-Python oracle (`tests/reference.py`)

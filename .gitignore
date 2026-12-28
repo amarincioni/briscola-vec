@@ -4,6 +4,7 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 .venv/
+.venv311/
 venv/
 build/
 dist/
@@ -20,3 +21,6 @@ target/
 .DS_Store
 .idea/
 .vscode/
+
+# Training runs (checkpoints, logs, tracker DBs)
+runs/

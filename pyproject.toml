@@ -4,13 +4,13 @@ build-backend = "maturin"
 
 [project]
 name = "briscola-vec"
-version = "0.2.0"
-description = "Fast, vectorized, self-contained 2-player Briscola simulator for reinforcement learning (Rust core + NumPy bindings)"
+version = "1.0.0"
+description = "Fast, vectorized, self-contained 2-player Briscola simulator for reinforcement learning (Rust CPU core + CUDA GPU backend)"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [{ name = "amarincioni" }]
-keywords = ["briscola", "reinforcement-learning", "simulator", "cards", "gymnasium", "rust"]
+keywords = ["briscola", "reinforcement-learning", "simulator", "cards", "gymnasium", "rust", "cuda", "gpu"]
 classifiers = [
     "Programming Language :: Rust",
     "Programming Language :: Python :: 3",
@@ -27,6 +27,7 @@ dependencies = ["numpy>=1.23"]
 [project.optional-dependencies]
 gym = ["gymnasium>=0.29"]
 pettingzoo = ["pettingzoo>=1.24"]
+gpu = ["torch>=2.0", "ninja>=1.11"]
 dev = ["maturin>=1.5", "pytest>=7.0", "numpy>=1.23", "gymnasium>=0.29", "pettingzoo>=1.24"]
 
 [project.urls]
