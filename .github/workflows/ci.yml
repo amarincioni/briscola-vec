@@ -41,6 +41,9 @@ jobs:
       - name: Pytest suite (includes 50,000-game reference cross-check)
         run: pytest -q
 
+      - name: Rule audit (standalone verification script)
+        run: python scripts/verify_rules.py --quick
+
       - name: Smoke script and example
         run: |
           python scripts/smoke.py

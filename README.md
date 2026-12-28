@@ -176,7 +176,8 @@ Cards are ids `suit * 10 + s` with `s = 0` the strongest (`A, 3, K, Q, J, 7, 6,
 constructs states with identical public information but different opponent
 hands and stock orders and asserts byte-identical observations
 (`tests/test_obs.py`). `privileged()` and `full_state()` are clearly separate
-from policy observations.
+from policy observations. For the formal state-vs-observation (POMDP) picture
+and what each API call exposes, see [docs/pomdp.md](docs/pomdp.md).
 
 ## Rules summary
 
@@ -318,13 +319,28 @@ ordering and the margin over the targets are consistent across runs.
 
 ## Tests and correctness
 
+The rule-conformance testing infrastructure is described in detail in
+[docs/testing.md](docs/testing.md). One-command entry points:
+
 ```bash
 cargo test --release -p briscola-core     # 24 Rust rule/invariant tests
-pytest -q                                 # 80 pytest tests
+pytest -q                                 # 83 pytest tests (incl. 50,000-game oracle cross-check)
+python scripts/verify_rules.py            # standalone rule audit: 41 checks, ~7 s
+python scripts/verify_rules.py --quick    # shorter audit for CI, ~2 s
 python scripts/smoke.py                   # quick end-to-end script
+make test verify smoke bench              # shortcuts, see `make help`
 ```
 
-What is covered:
+The audit (`scripts/verify_rules.py [--games N] [--json out.json]`) re-checks
+the rules independently of pytest and prints a `[PASS]`/`[FAIL]` line with
+evidence for each check: exhaustive trick resolution against an independent
+rule, rule probes through the real engine, deal equality with the oracle,
+chi-square shuffle uniformity, differential simulation of random-legal games
+against the oracle, randomized hidden-information leakage fuzzing, batch
+determinism/slot independence/auto-reset streams, and the `Game` facade's JSON
+round-trips.
+
+What the test suite covers:
 
 - **`tests/test_reference_vs_rust.py`** — 50,000 full games (2,000,000
   decisions) played through both the pure-Python reference and the Rust
@@ -357,6 +373,11 @@ What is covered:
   legal play checking obs/mask/state invariants every step and bit-level card
   conservation every 10 steps, plus 20,000-game `sample_games` runs for both
   policies.
+- **`tests/test_verify.py`** — chi-square shuffle-uniformity test over 10,240
+  deals (briscola position, first-drawn card, opening-hand membership, 50/50
+  starting leader), randomized hidden-information leakage fuzz over consistent
+  public states with different hidden completions, and random single-trick
+  positions through the real engine compared with an independent rule.
 - **`tests/test_wrappers.py`** — `SelfPlayEnv` trajectories replayed against a
   fresh `VecBriscola`, `BriscolaGymEnv` full episodes (both opponents, both
   reward modes), seed determinism, callable opponents, illegal actions, render;
@@ -379,11 +400,14 @@ crates/
 python/briscola_vec/      Python package
   __init__.py  obs.py  vec_env.py  policies.py  selfplay.py  gym_env.py
   pettingzoo_env.py  game.py  cards.py
-tests/                    pytest suite + reference.py (pure-Python oracle)
+tests/                    pytest suite + reference.py (pure-Python oracle) + helpers.py
 benchmarks/bench.py       throughput benchmark; results/ holds saved runs
 examples/random_selfplay.py
-scripts/smoke.py
-docs/                     rules.md, obs.md, api.md, game.md
+scripts/smoke.py          quick end-to-end smoke script
+scripts/verify_rules.py   standalone rule audit (41 checks, JSON export)
+docs/                     rules.md, obs.md, pomdp.md, api.md, game.md,
+                          testing.md, showcase_prompt.md
+Makefile                  install / build / test / verify / smoke / bench shortcuts
 ```
 
 ## Limitations and scope
@@ -400,6 +424,11 @@ docs/                     rules.md, obs.md, api.md, game.md
   `privileged()` exists for critics/debugging; it is not a policy input.
 - **`Game` facade**: single game per object, plain-text render, full-information
   positions, no networking/session layer, no graphics.
+- **Verification is empirical, not a machine-checked proof**: the oracle and
+  the engine could in principle share a misreading of the rules, which is why
+  the rule probes assert hand-computed outcomes and the trick rule is
+  implemented independently in the audit script as well (see
+  [docs/testing.md](docs/testing.md#what-this-does-not-prove)).
 - **Benchmark machine**: numbers are from one WSL2 laptop; absolute numbers
   will differ on other hardware, but the API and scaling behavior carry over.
 - **Gymnasium's generic `check_env`** is not applicable to `BriscolaGymEnv`

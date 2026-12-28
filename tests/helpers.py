@@ -171,3 +171,122 @@ def reference_play_policy(seed: int, policy: str, env_index: int = 0, game_count
         actions.append(a)
         reference.step(state, a)
     return state, actions
+
+
+def run_scenario(
+    *,
+    hand0,
+    hand1,
+    stock,
+    briscola_card,
+    leader,
+    actions,
+    table_card=None,
+    points=(0, 0),
+    tricks_done=0,
+    reward="win",
+):
+    """Run ``actions`` on the reference and the Rust engine from one position.
+
+    Returns ``(ref_state, vec, trace)`` where trace holds ``(ref_step_result,
+    engine_step_output)`` per action. Every intermediate state is compared.
+    """
+    ref = reference.make_custom_state(
+        hand0,
+        hand1,
+        stock,
+        briscola_card=briscola_card,
+        leader=leader,
+        table_card=table_card,
+        points=list(points),
+        tricks_done=tricks_done,
+    )
+    vec = VecBriscola(1, seed=0, reward=reward, auto_reset=False)
+    vec.set_state(
+        0,
+        mask(hand0),
+        mask(hand1),
+        list(stock),
+        briscola_card,
+        NONE_CARD if table_card is None else table_card,
+        leader,
+        points[0],
+        points[1],
+        tricks_done,
+    )
+    assert engine_snapshot(vec) == reference_snapshot(ref)
+    trace = []
+    for a in actions:
+        res = reference.step(ref, a, reward_mode=reward)
+        out = vec.step(np.array([a], dtype=np.int64))
+        assert engine_snapshot(vec) == reference_snapshot(ref)
+        assert int(out.trick_winner[0]) == (NO_SEAT if res.trick_winner is None else res.trick_winner)
+        assert tuple(int(x) for x in out.points[0]) == tuple(res.points)
+        assert bool(out.done[0]) == res.done
+        assert np.allclose(
+            np.asarray(out.rewards[0], dtype=np.float32),
+            np.asarray(res.rewards, dtype=np.float32),
+            atol=1e-6,
+            rtol=0,
+        )
+        trace.append((res, out))
+    return ref, vec, trace
+
+
+def random_consistent_state(rng: np.random.Generator) -> dict:
+    """Generate a consistent mid-game public state with two different hidden completions.
+
+    Public info: acting seat's own hand, briscola (in stock, at the bottom),
+    table card (or empty), discard pile (seen minus briscola), points,
+    completed tricks (0..16), stock length, leader. Hidden: opponent hand
+    (which cards of the remaining pool it holds) and the order/set of the
+    rest of the stock.
+    """
+    td = int(rng.integers(0, 17))  # 0..16 completed tricks -> stock_len = 34 - 2*td >= 2
+    stock_len = 34 - 2 * td
+    base = 3 - max(0, td - 17)
+    open_trick = bool(rng.integers(2))
+    seat = int(rng.integers(2))
+    own_n = base
+    opp_n = base - 1 if open_trick else base
+    played_before = 2 * td
+    played_extra_n = played_before  # card on the table (if any) is part of seen separately
+    # perms: briscola, own, table, played_extra, pool_hidden
+    perm = [int(c) for c in rng.permutation(40)]
+    pos = 0
+    briscola = perm[pos]
+    pos += 1
+    own = perm[pos:pos + own_n]
+    pos += own_n
+    table = None
+    if open_trick:
+        table = perm[pos]
+        pos += 1
+    played_extra = perm[pos:pos + played_extra_n]
+    pos += played_extra_n
+    pool = perm[pos:]
+    assert len(pool) == opp_n + stock_len - 1, (len(pool), opp_n, stock_len)
+    opp_a = pool[:opp_n]
+    stock_a = [briscola] + pool[opp_n:]
+    opp_b = pool[-opp_n:][::-1]
+    stock_b = [briscola] + pool[:-opp_n][::-1]
+    assert opp_a != opp_b and stock_a != stock_b
+    seen_cards = [briscola] + played_extra + ([table] if table is not None else [])
+    leader = (1 - seat) if open_trick else seat
+    p0 = int(rng.integers(0, 61))
+    p1 = int(rng.integers(0, 61))
+    return {
+        "seat": seat,
+        "own": own,
+        "opp_a": opp_a,
+        "opp_b": opp_b,
+        "stock_a": stock_a,
+        "stock_b": stock_b,
+        "briscola": briscola,
+        "table": table,
+        "leader": leader,
+        "points": (p0, p1),
+        "tricks_done": td,
+        "seen": mask(seen_cards),
+        "seen_cards": seen_cards,
+    }

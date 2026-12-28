@@ -14,71 +14,18 @@ import pytest
 import reference
 from briscola_vec import Game, VecBriscola, sample_games
 from briscola_vec import _briscolavec as ext
-from helpers import NONE_CARD, NO_SEAT, engine_snapshot, mask, reference_snapshot
+from helpers import (
+    NONE_CARD,
+    NO_SEAT,
+    engine_snapshot,
+    mask,
+    reference_snapshot,
+    run_scenario,
+)
 
 
 def _spares(used, k):
     return [c for c in range(40) if c not in used][:k]
-
-
-def run_scenario(
-    *,
-    hand0,
-    hand1,
-    stock,
-    briscola_card,
-    leader,
-    actions,
-    table_card=None,
-    points=(0, 0),
-    tricks_done=0,
-    reward="win",
-):
-    """Run ``actions`` on the reference and the Rust engine from one position.
-
-    Returns ``(ref_state, vec, trace)`` where trace holds ``(ref_step_result,
-    engine_step_output)`` per action. Every intermediate state is compared.
-    """
-    ref = reference.make_custom_state(
-        hand0,
-        hand1,
-        stock,
-        briscola_card=briscola_card,
-        leader=leader,
-        table_card=table_card,
-        points=list(points),
-        tricks_done=tricks_done,
-    )
-    vec = VecBriscola(1, seed=0, reward=reward, auto_reset=False)
-    vec.set_state(
-        0,
-        mask(hand0),
-        mask(hand1),
-        list(stock),
-        briscola_card,
-        NONE_CARD if table_card is None else table_card,
-        leader,
-        points[0],
-        points[1],
-        tricks_done,
-    )
-    assert engine_snapshot(vec) == reference_snapshot(ref)
-    trace = []
-    for a in actions:
-        res = reference.step(ref, a, reward_mode=reward)
-        out = vec.step(np.array([a], dtype=np.int64))
-        assert engine_snapshot(vec) == reference_snapshot(ref)
-        assert int(out.trick_winner[0]) == (NO_SEAT if res.trick_winner is None else res.trick_winner)
-        assert tuple(int(x) for x in out.points[0]) == tuple(res.points)
-        assert bool(out.done[0]) == res.done
-        assert np.allclose(
-            np.asarray(out.rewards[0], dtype=np.float32),
-            np.asarray(res.rewards, dtype=np.float32),
-            atol=1e-6,
-            rtol=0,
-        )
-        trace.append((res, out))
-    return ref, vec, trace
 
 
 # ---------------------------------------------------------------------------

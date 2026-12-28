@@ -42,9 +42,8 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT / "python") not in sys.path:
-    sys.path.insert(0, str(ROOT / "python"))
 
+# The package must be installed (maturin develop --release or pip install .).
 import briscola_vec  # noqa: E402
 from briscola_vec import VecBriscola, sample_games  # noqa: E402
 
