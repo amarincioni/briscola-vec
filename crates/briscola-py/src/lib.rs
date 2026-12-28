@@ -232,13 +232,11 @@ fn step_error_to_py(e: StepError, n: usize) -> PyErr {
 }
 
 fn parse_reward(reward: &str) -> PyResult<RewardMode> {
-    match reward {
-        "win" => Ok(RewardMode::Win),
-        "margin" => Ok(RewardMode::Margin),
-        other => Err(PyValueError::new_err(format!(
-            "unknown reward {other:?}: expected 'win' or 'margin'"
-        ))),
-    }
+    RewardMode::from_name(reward).ok_or_else(|| {
+        PyValueError::new_err(format!(
+            "unknown reward {reward:?}: expected 'win', 'margin', 'trick_points' or 'trick_margin'"
+        ))
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -286,10 +284,7 @@ impl VecBriscola {
 
     #[getter]
     fn reward(&self) -> &'static str {
-        match self.inner.reward {
-            RewardMode::Win => "win",
-            RewardMode::Margin => "margin",
-        }
+        self.inner.reward.as_str()
     }
 
     fn __repr__(&self) -> String {

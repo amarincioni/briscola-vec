@@ -22,10 +22,10 @@ game backends).
   (2,000,000 decisions)** — every observation float, mask, trick winner,
   point total, draw, reward and final result.
 - **Throughput**: in this environment, the Python `step()` API with full
-  observations and info arrays runs at **~8–12M decisions/s (~200–300k full
-  games/s)** for batch sizes 256–4096 (8.45M decisions/s at batch 1024 in the
-  saved run, up to ~14.6M in other runs); engine-only in pure Rust runs at
-  **~30–40M decisions/s**.
+  observations and info arrays runs at **~9–15M decisions/s (~230–385k full
+  games/s)** for batch sizes 64–4096 (13.05M decisions/s at batch 1024 in the
+  saved run; 8–15M across runs); engine-only in pure Rust runs at
+  **~32–44M decisions/s**.
 
 Everything below is measured; see [Benchmarks](#benchmarks).
 
@@ -117,8 +117,16 @@ objects:
 | `points` | `uint16 [n, 2]` | Collected points now; final points of the finished game when `done`. |
 | `trick_winner` | `uint8 [n]` | Winner (`0`/`1`) of the trick completed by this step, or `2` if the trick is still open. |
 
-- `reward="win"`: `+1 / -1` per seat (`0 / 0` on a 60–60 tie).
-  `reward="margin"`: `(own_points - opp_points) / 120` per seat.
+- `reward` — four modes, exact formulas in [docs/rules.md](docs/rules.md#rewards-decided-by-the-reward-option):
+  - `"win"` (default): terminal `+1 / -1` per seat (`0 / 0` on a 60–60 tie), paid only on the step that ends the game.
+  - `"margin"`: terminal `(own_points - opp_points) / 120` per seat.
+  - `"trick_points"` (dense): on every step that completes a trick, the trick winner gets `trick_points / 120`, the loser `0`; game return = own points / 120. Not zero-sum per step.
+  - `"trick_margin"` (dense, zero-sum): winner `+trick_points / 120`, loser `−trick_points / 120` per completed trick; game return = `"margin"`.
+
+  Steps where only the leader plays pay `[0, 0]` in every mode. The dense modes
+  are per-trick redistributions of the point-based objective; `"win"` remains
+  the default because maximizing win probability (points > 60) is not the same
+  as maximizing expected points.
 - **Invalid or unavailable cards raise `ValueError` naming the env index**,
   e.g. `ValueError: env 3: invalid action 17: card is not in the acting seat's hand`.
   Out-of-range ids, non-integer / wrong-shape action arrays and stepping a
@@ -146,7 +154,9 @@ Rust. Policies: `RandomPolicy(seed)`, `GreedyPolicy()`, `greedy_from_obs`.
 `SelfPlayEnv(num_envs, seed, reward)` with `.collect(policy0, policy1,
 steps=40, reset=True, seeds=None) -> Trajectory`. `BriscolaGymEnv(opponent=
 "random"|"greedy"|callable, seed=0, reward="win", render_mode=None)` is a
-single-agent Gymnasium-style env (agent = seat 0) with `action_mask()`.
+single-agent Gymnasium-style env (agent = seat 0) with `action_mask()`,
+registered with Gymnasium as `BriscolaVec-v0` (`gym.make("BriscolaVec-v0", ...)`
+after `import briscola_vec`).
 `briscola_vec.pettingzoo_env.env()` is an optional PettingZoo AEC wrapper.
 
 ## Observation layout
@@ -260,20 +270,20 @@ computed from observed auto-reset events and matches. Raw outputs are in
 | Platform | Linux 6.18.58.1-microsoft-standard-WSL2 x86_64, 7.61 GiB RAM |
 | Python | CPython 3.12.16, NumPy 2.5.5 |
 | Rust | rustc 1.101.0 (release: `opt-level=3`, `lto="fat"`, `codegen-units=1`, `panic="abort"`) |
-| Package | briscola-vec 0.1.0, single thread |
+| Package | briscola-vec 0.2.0, single thread |
 
 ### Python `step()` API (full outputs = obs + mask + all info arrays)
 
 | batch | step (full) decisions/s | step (full) games/s | step (full) ns/decision | engine-only decisions/s | engine-only games/s | engine-only ns/decision | step+greedy decisions/s | greedy_actions ns/call |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | 273,722 | 6,843 | 3653.3 | 318,848 | 7,971 | 3136.3 | 226,508 | 1042 |
-| 16 | 3,345,626 | 83,632 | 298.9 | 5,472,123 | 136,800 | 182.7 | 2,792,522 | 1232 |
-| 64 | 7,986,014 | 199,615 | 125.2 | 16,101,432 | 402,539 | 62.1 | 5,612,776 | 1620 |
-| 256 | 12,235,442 | 305,918 | 81.7 | 33,771,468 | 844,287 | 29.6 | 7,057,035 | 3503 |
-| 1024 | 8,451,484 | 210,929 | 118.3 | 50,424,303 | 1,260,531 | 19.8 | 7,218,724 | 11438 |
-| 4096 | 8,930,413 | 221,111 | 112.0 | 62,096,882 | 1,552,320 | 16.1 | 6,842,076 | 75123 |
+| 1 | 343,789 | 8,595 | 2908.8 | 415,856 | 10,396 | 2404.7 | 276,002 | 879 |
+| 16 | 4,454,542 | 111,360 | 224.5 | 6,200,663 | 155,024 | 161.3 | 3,013,967 | 980 |
+| 64 | 9,082,517 | 227,071 | 110.1 | 18,894,114 | 472,319 | 52.9 | 5,670,813 | 1451 |
+| 256 | 15,377,582 | 384,254 | 65.0 | 42,823,322 | 1,070,589 | 23.4 | 9,180,883 | 2825 |
+| 1024 | 13,047,526 | 325,625 | 76.6 | 64,199,209 | 1,604,596 | 15.6 | 8,764,024 | 10193 |
+| 4096 | 11,438,618 | 286,682 | 87.4 | 68,874,069 | 1,720,316 | 14.5 | 9,024,870 | 80908 |
 
-At batch 1 the call is dominated by fixed Python/NumPy call overhead (~3.6 µs
+At batch 1 the call is dominated by fixed Python/NumPy call overhead (~2.9 µs
 per `step`). Throughput rises steeply with batch size and is limited by
 memory bandwidth at 1024–4096 (writing `n × 171` float32 observations plus the
 mask and info arrays every step). In repeated runs on this WSL2 laptop, batch
@@ -284,12 +294,12 @@ above is one complete saved run, not a best-of.
 
 | batch | engine-only decisions/s | engine-only games/s | engine-only ns/decision | full (obs+mask) decisions/s | full games/s | full ns/decision |
 |---:|---:|---:|---:|---:|---:|---:|
-| 1 | 35,966,793 | 899,170 | 27.8 | 16,114,126 | 402,853 | 62.1 |
-| 16 | 29,658,053 | 741,439 | 33.7 | 15,201,191 | 380,030 | 65.8 |
-| 64 | 29,384,171 | 734,579 | 34.0 | 14,597,166 | 364,904 | 68.5 |
-| 256 | 39,049,280 | 976,130 | 25.6 | 11,762,835 | 293,866 | 85.0 |
-| 1024 | 38,044,721 | 950,914 | 26.3 | 11,826,577 | 295,052 | 84.6 |
-| 4096 | 35,019,778 | 873,861 | 28.6 | 15,718,265 | 392,957 | 63.6 |
+| 1 | 32,259,272 | 806,481 | 31.0 | 17,084,883 | 427,122 | 58.5 |
+| 16 | 36,563,981 | 914,087 | 27.3 | 18,212,130 | 455,294 | 54.9 |
+| 64 | 37,338,846 | 933,433 | 26.8 | 15,595,291 | 389,831 | 64.1 |
+| 256 | 43,581,604 | 1,089,387 | 22.9 | 17,068,050 | 426,497 | 58.6 |
+| 1024 | 36,632,106 | 915,803 | 27.3 | 17,904,084 | 447,194 | 55.9 |
+| 4096 | 40,518,354 | 1,012,959 | 24.7 | 14,016,919 | 348,801 | 71.3 |
 
 The engine-only loop includes choosing a random legal card for every env;
 observation/mask encoding roughly doubles the cost per decision (it is the
@@ -300,8 +310,8 @@ zero-filling 684 bytes per env).
 
 | policy | games/s | decisions/s | ns/decision |
 |---|---:|---:|---:|
-| random | 1,036,285 | 41,451,400 | 24.1 |
-| greedy | 659,459 | 26,378,350 | 37.9 |
+| random | 1,372,436 | 54,897,445 | 18.2 |
+| greedy | 808,712 | 32,348,495 | 30.9 |
 
 "greedy" is a more complex policy (bit iteration + trick lookups), which
 explains the lower numbers than "random".
@@ -310,9 +320,9 @@ explains the lower numbers than "random".
 
 | Target | Measured | Status |
 |---|---|---|
-| Python `step()` with full obs/mask/info at batch 1024: >= 2,000,000 decisions/s (>= 50,000 games/s) | 8.45M decisions/s, 210.9k games/s (run table) | **met** |
-| Engine-only (no observation encoding) in Rust: >= 10,000,000 decisions/s | 29–39M decisions/s (pure Rust) | **met** |
-| Batch sizes 1, 16, 64, 256, 1024, 4096 scale well | 0.27M → 12.2M → 8.9M decisions/s; ns/decision 3653 → 82 → 112 | see tables |
+| Python `step()` with full obs/mask/info at batch 1024: >= 2,000,000 decisions/s (>= 50,000 games/s) | 13.05M decisions/s, 325.6k games/s (run table) | **met** |
+| Engine-only (no observation encoding) in Rust: >= 10,000,000 decisions/s | 32–44M decisions/s (pure Rust) | **met** |
+| Batch sizes 1, 16, 64, 256, 1024, 4096 scale well | 0.34M → 15.4M → 11.4M decisions/s; ns/decision 2909 → 65 → 87 | see tables |
 
 Run-to-run numbers vary by roughly ±30% on this shared WSL2 host; the
 ordering and the margin over the targets are consistent across runs.
@@ -323,9 +333,9 @@ The rule-conformance testing infrastructure is described in detail in
 [docs/testing.md](docs/testing.md). One-command entry points:
 
 ```bash
-cargo test --release -p briscola-core     # 24 Rust rule/invariant tests
-pytest -q                                 # 83 pytest tests (incl. 50,000-game oracle cross-check)
-python scripts/verify_rules.py            # standalone rule audit: 41 checks, ~7 s
+cargo test --release -p briscola-core     # 25 Rust rule/invariant tests
+pytest -q                                 # 96 pytest tests (incl. 50,000-game oracle cross-check)
+python scripts/verify_rules.py            # standalone rule audit: 42 checks, ~7 s
 python scripts/verify_rules.py --quick    # shorter audit for CI, ~2 s
 python scripts/smoke.py                   # quick end-to-end script
 make test verify smoke bench              # shortcuts, see `make help`
@@ -358,7 +368,8 @@ What the test suite covers:
   The crafted scenarios run on the reference *and* on the real Rust engine via
   `set_state`.
 - **`tests/test_batch.py`** — Step contract (shapes/dtypes/values), same-seed
-  reproducibility (both reward modes, auto-reset on/off), reset with explicit
+  reproducibility (all four reward modes incl. dense per-trick payouts vs
+  point deltas, auto-reset on/off), reset with explicit
   seeds, slot independence from other slots' actions and from batch size
   (300-step traces across multiple auto-resets), auto-reset terminal/fresh-game
   semantics checked against the reference deal, `auto_reset=False` terminal
@@ -379,12 +390,13 @@ What the test suite covers:
   public states with different hidden completions, and random single-trick
   positions through the real engine compared with an independent rule.
 - **`tests/test_wrappers.py`** — `SelfPlayEnv` trajectories replayed against a
-  fresh `VecBriscola`, `BriscolaGymEnv` full episodes (both opponents, both
-  reward modes), seed determinism, callable opponents, illegal actions, render;
-  PettingZoo AEC wrapper including `pettingzoo.test.api_test` and a rollout
-  compared step-by-step to the reference; `Game` facade compared to the
-  reference over full games, JSON round-trips (mid-game and terminal),
-  rendering, card parsing, and a real 60–60 tie.
+  fresh `VecBriscola`, `BriscolaGymEnv` full episodes (both opponents, all four
+  reward modes), seed determinism, callable opponents, illegal actions, render,
+  `gym.make("BriscolaVec-v0")` registration with a dense reward;
+  PettingZoo AEC wrapper including `pettingzoo.test.api_test`, a rollout
+  compared step-by-step to the reference and dense reward totals; `Game` facade
+  compared to the reference over full games, JSON round-trips (mid-game and
+  terminal), all reward modes, rendering, card parsing, and a real 60–60 tie.
 
 The Rust core additionally has unit tests for the same rule branches and
 batch invariants (`crates/briscola-core/tests/rules.rs`).
@@ -404,7 +416,7 @@ tests/                    pytest suite + reference.py (pure-Python oracle) + hel
 benchmarks/bench.py       throughput benchmark; results/ holds saved runs
 examples/random_selfplay.py
 scripts/smoke.py          quick end-to-end smoke script
-scripts/verify_rules.py   standalone rule audit (41 checks, JSON export)
+scripts/verify_rules.py   standalone rule audit (42 checks, JSON export)
 docs/                     rules.md, obs.md, pomdp.md, api.md, game.md,
                           testing.md, showcase_prompt.md
 Makefile                  install / build / test / verify / smoke / bench shortcuts
@@ -422,6 +434,9 @@ Makefile                  install / build / test / verify / smoke / bench shortc
   `python/briscola_vec/obs.py` and `docs/obs.md`.
 - **No training code** is included — this is a simulator plus thin wrappers.
   `privileged()` exists for critics/debugging; it is not a policy input.
+- **Versioning**: package semver is `0.2.0`; the observation layout is
+  `OBS_VERSION = 1` (unchanged since 0.1.0); Gymnasium id is `BriscolaVec-v0`.
+  See [docs/api.md](docs/api.md#versioning).
 - **`Game` facade**: single game per object, plain-text render, full-information
   positions, no networking/session layer, no graphics.
 - **Verification is empirical, not a machine-checked proof**: the oracle and

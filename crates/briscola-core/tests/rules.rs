@@ -831,3 +831,97 @@ fn engine_only_matches_full_step() {
         assert_eq!(bf.trick_winner, be.trick_winner);
     }
 }
+
+#[test]
+fn dense_trick_reward_modes_follow_trick_points() {
+    // Dense modes pay exactly the trick's points on the step that completes
+    // the trick, split according to the mode; game returns equal final
+    // points / 120 ("trick_points") or the final margin ("trick_margin").
+    for &mode in &[RewardMode::TrickPoints, RewardMode::TrickMargin] {
+        let n = 8usize;
+        for &auto_reset in &[true, false] {
+            let mut vec = VecBriscola::new(n, 99, mode, auto_reset);
+            let mut bufs = Bufs::new(n);
+            let steps = if auto_reset { 120 } else { 40 };
+            let mut game_totals = vec![[0f32; 2]; n];
+            let mut games_finished = vec![0usize; n];
+            for _ in 0..steps {
+                let mut acts = [0i64; 8];
+                let mut prev = vec![[0u16; 2]; n];
+                for i in 0..n {
+                    acts[i] = vec.envs[i].greedy_action() as i64;
+                    prev[i] = vec.envs[i].points;
+                }
+                vec.step(&acts, bufs.buffers()).unwrap();
+                for i in 0..n {
+                    let tw = bufs.trick_winner[i];
+                    let r = [bufs.rewards[2 * i], bufs.rewards[2 * i + 1]];
+                    let after = [bufs.points[2 * i], bufs.points[2 * i + 1]];
+                    let delta = [
+                        after[0] as i32 - prev[i][0] as i32,
+                        after[1] as i32 - prev[i][1] as i32,
+                    ];
+                    if tw >= 2 {
+                        assert_eq!(r, [0.0, 0.0], "open trick must pay nothing");
+                        assert_eq!(delta, [0, 0]);
+                    } else {
+                        let w = tw as usize;
+                        let v = delta[w] as f32 / 120.0;
+                        assert_eq!(delta[1 - w], 0, "only the trick winner gains points");
+                        let expected = match mode {
+                            RewardMode::TrickPoints => {
+                                if w == 0 {
+                                    [v, 0.0]
+                                } else {
+                                    [0.0, v]
+                                }
+                            }
+                            RewardMode::TrickMargin => {
+                                if w == 0 {
+                                    [v, -v]
+                                } else {
+                                    [-v, v]
+                                }
+                            }
+                            _ => unreachable!(),
+                        };
+                        assert_eq!(r, expected, "dense reward must equal trick points / 120");
+                        if mode == RewardMode::TrickMargin {
+                            assert_eq!(r[0] + r[1], 0.0, "trick_margin is zero-sum per step");
+                        }
+                    }
+                    game_totals[i][0] += r[0];
+                    game_totals[i][1] += r[1];
+                    if bufs.done[i] == 1 {
+                        games_finished[i] += 1;
+                        let p0 = after[0] as f32;
+                        let p1 = after[1] as f32;
+                        let expected_total = match mode {
+                            RewardMode::TrickPoints => [p0 / 120.0, p1 / 120.0],
+                            RewardMode::TrickMargin => {
+                                let d = (p0 - p1) / 120.0;
+                                [d, -d]
+                            }
+                            _ => unreachable!(),
+                        };
+                        for s in 0..2 {
+                            assert!(
+                                (game_totals[i][s] - expected_total[s]).abs() < 1e-5,
+                                "game return mismatch: {} vs {}",
+                                game_totals[i][s],
+                                expected_total[s]
+                            );
+                        }
+                        game_totals[i] = [0.0, 0.0];
+                    }
+                }
+            }
+            if auto_reset {
+                assert!(games_finished.iter().all(|&g| g == 3));
+            } else {
+                assert!(games_finished.iter().all(|&g| g == 1));
+                assert!(vec.envs.iter().all(|e| e.done));
+            }
+        }
+    }
+}

@@ -32,7 +32,7 @@ class Trajectory:
     mask: np.ndarray           # bool [T, n, 40]
     next_seat: np.ndarray      # uint8 [T, n]  seat that acted at decision t
     action: np.ndarray         # int64 [T, n]
-    rewards: np.ndarray        # float32 [T, n, 2]  terminal reward per seat on done, else zeros
+    rewards: np.ndarray        # float32 [T, n, 2]  per-seat rewards from each step (mode-dependent)
     done: np.ndarray           # bool [T, n]
     points: np.ndarray         # uint16 [T, n, 2]
     trick_winner: np.ndarray   # uint8 [T, n]  0/1 or 2 if the trick is still open

@@ -550,3 +550,116 @@ def test_sample_games_shapes_and_conservation():
         # deterministic
         pts2, res2 = sample_games(500, 17, policy)
         assert np.array_equal(pts, pts2) and np.array_equal(res, res2)
+
+
+# ---------------------------------------------------------------------------
+# Dense per-trick reward modes
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("mode", ["trick_points", "trick_margin"])
+@pytest.mark.parametrize("auto_reset", [True, False])
+def test_dense_trick_reward_modes_track_trick_points(mode, auto_reset):
+    n = 8
+    vec = VecBriscola(n, seed=21, reward=mode, auto_reset=auto_reset)
+    assert vec.reward == mode
+    step = vec.reset()
+    assert np.all(step.rewards == 0.0)
+    rng = np.random.default_rng(2)
+    game_totals = np.zeros((n, 2), dtype=np.float64)
+    games_finished = np.zeros(n, dtype=int)
+    prev_points = step.points.astype(np.int64)
+    steps = 120 if auto_reset else 40
+    for _ in range(steps):
+        step = vec.step(_random_actions(step, rng))
+        cur = step.points.astype(np.int64)
+        delta = cur - prev_points
+        open_rows = step.trick_winner == 2
+        # Steps where only the leader played pay nothing and change no points.
+        assert np.all(step.rewards[open_rows] == 0.0)
+        assert np.all(delta[open_rows] == 0)
+        completed = ~open_rows
+        if completed.any():
+            winners = step.trick_winner[completed].astype(np.int64)
+            d = delta[completed]
+            rows = np.arange(d.shape[0])
+            other = 1 - winners
+            # Only the trick winner's cumulative total grows, by the trick points.
+            assert np.all(d[rows, other] == 0)
+            trick_pts = d[rows, winners].astype(np.float32)
+            v = trick_pts / np.float32(120.0)
+            expected = np.zeros_like(step.rewards[completed])
+            expected[rows, winners] = v
+            if mode == "trick_margin":
+                expected[rows, other] = -v
+            assert np.array_equal(step.rewards[completed], expected)
+        if mode == "trick_margin":
+            assert np.all(step.rewards.sum(axis=1) == 0.0)  # zero-sum on every step
+        else:
+            assert np.all(step.rewards >= 0.0)
+            assert np.all(step.rewards.sum(axis=1) >= 0.0)
+            # Two-seat step sum is the trick's points / 120 (at most 11+11=22).
+            assert np.all(step.rewards.sum(axis=1) <= np.float32(22.0 / 120.0) + 1e-6)
+        game_totals += step.rewards.astype(np.float64)
+        for i in np.flatnonzero(step.done):
+            games_finished[i] += 1
+            p = cur[i]
+            if mode == "trick_points":
+                # A seat's game return equals its final points / 120.
+                assert abs(game_totals[i, 0] - p[0] / 120.0) < 1e-5
+                assert abs(game_totals[i, 1] - p[1] / 120.0) < 1e-5
+            else:
+                # ... and for trick_margin the final margin / 120.
+                assert abs(game_totals[i, 0] - (p[0] - p[1]) / 120.0) < 1e-5
+                assert abs(game_totals[i, 1] + (p[0] - p[1]) / 120.0) < 1e-5
+            game_totals[i] = 0.0
+        # Auto-reset deals a fresh game at 0 points for the next step.
+        prev_points = np.where(step.done[:, None], 0, cur)
+    if auto_reset:
+        assert np.all(games_finished == 3)
+    else:
+        assert np.all(games_finished == 1) and bool(step.done.all())
+
+
+def test_dense_modes_agree_with_terminal_modes_over_full_games():
+    n = 16
+    steps = 40
+    dense_p = VecBriscola(n, seed=5, reward="trick_points", auto_reset=True)
+    dense_m = VecBriscola(n, seed=5, reward="trick_margin", auto_reset=True)
+    win = VecBriscola(n, seed=5, reward="win", auto_reset=True)
+    margin = VecBriscola(n, seed=5, reward="margin", auto_reset=True)
+    sp, sm, sw, sg = dense_p.reset(), dense_m.reset(), win.reset(), margin.reset()
+    rng = np.random.default_rng(9)
+    tot_p = np.zeros((n, 2))
+    tot_m = np.zeros((n, 2))
+    for _ in range(steps):
+        acts = _random_actions(sw, rng)
+        sp = dense_p.step(acts)
+        sm = dense_m.step(acts)
+        sw = win.step(acts)
+        sg = margin.step(acts)
+        tot_p += sp.rewards
+        tot_m += sm.rewards
+        assert np.array_equal(sw.points, sp.points)
+        assert np.array_equal(sw.done, sp.done)
+        # Terminal modes only pay on done; dense modes agree on zero payout when no trick completed.
+        assert np.all(sw.rewards[~sw.done] == 0.0)
+        assert np.all(sg.rewards[~sg.done] == 0.0)
+        assert np.all(tot_m[:, 0] + tot_m[:, 1] == 0.0)
+    # Every slot finished exactly one game: dense returns equal the terminal ones.
+    assert bool(sw.done.all())
+    p = sw.points.astype(np.float64)
+    assert np.allclose(tot_p[:, 0], p[:, 0] / 120.0, atol=1e-5)
+    assert np.allclose(tot_p[:, 1], p[:, 1] / 120.0, atol=1e-5)
+    assert np.allclose(tot_m, sg.rewards, atol=1e-5)
+
+
+def test_reward_mode_validation_lists_all_modes():
+    for mode in ("win", "margin", "trick_points", "trick_margin"):
+        v = VecBriscola(2, seed=0, reward=mode)
+        assert v.reward == mode
+        assert "reward=" + repr(mode) in repr(v)
+    with pytest.raises(ValueError, match="trick_points"):
+        VecBriscola(2, reward="points")
+    with pytest.raises(ValueError, match="trick_margin"):
+        VecBriscola(2, reward="dense")

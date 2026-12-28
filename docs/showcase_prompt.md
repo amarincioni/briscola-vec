@@ -28,7 +28,7 @@ Step 2 - verify the rules with the shipped testing infrastructure and report the
   pytest -q
   python scripts/verify_rules.py
   python scripts/smoke.py
-Expected: 24 Rust tests pass; 83 pytest tests pass (includes a 50,000-game / 2,000,000-decision step-by-step comparison against tests/reference.py); the rule audit prints "41 passed, 0 failed"; smoke prints "smoke OK". If anything fails, stop, report the exact error, and include your OS, Python and Rust versions.
+Expected: 25 Rust tests pass; 96 pytest tests pass (includes a 50,000-game / 2,000,000-decision step-by-step comparison against tests/reference.py); the rule audit prints "42 passed, 0 failed"; smoke prints "smoke OK". If anything fails, stop, report the exact error, and include your OS, Python and Rust versions.
 
 Step 3 - run these snippets and show the actual outputs:
 (a) Batched engine: VecBriscola(num_envs=4, seed=0); reset(); loop 40 times with actions = step.mask.argmax(axis=1).astype(np.int64); print step.done, step.points, step.rewards, step.obs.shape and step.mask.shape.
@@ -43,6 +43,7 @@ Step 5 - inspect the code and explain briefly, citing file paths:
   - Where the rules live (docs/rules.md; crates/briscola-core/src/cards.rs for the trick lookup table and env.rs for the state machine) and how each rule branch is tested (tests/test_rules.py, tests/reference.py, scripts/verify_rules.py).
   - The 171-float observation layout (docs/obs.md, python/briscola_vec/obs.py) and why it cannot leak hidden information (tests/test_obs.py, tests/test_verify.py, the leakage section of scripts/verify_rules.py).
   - Why this is a POMDP from one seat's perspective even though full_state() and privileged() exist: state vs observation (docs/pomdp.md). Say clearly which fields are state and which are the policy observation.
+  - The four reward modes (win, margin, trick_points, trick_margin): when each is paid, whether it is zero-sum, and what a seat's total return over a game equals (docs/rules.md). Then run a 4-env VecBriscola for 40 steps with random legal actions for each mode and check that the summed rewards match the final points (e.g. trick_margin sum == margin).
 
 Step 6 - run one small experiment of your own: estimate the win/draw/loss percentages of GreedyPolicy (as both seats, i.e. greedy vs greedy) and of greedy (seat 0) versus random (seat 1) over at least 10,000 games using the library (e.g. SelfPlayEnv with auto-reset, or sample_games), and report the percentages, the method you used, and how long it took.
 

@@ -33,7 +33,7 @@ from .cards import (
     coerce_card,
     validate_card_id,
 )
-from .vec_env import VecBriscola, _as_u64
+from .vec_env import REWARD_MODES, VecBriscola, _as_u64
 
 STATE_VERSION = 1
 _NONE_CARD = 40  # sentinel used by the engine for an empty table
@@ -142,14 +142,16 @@ class Game:
     seed : int
         Seed of the first game. ``reset()`` without arguments deals the next
         game with ``seed + 1``, so a ``Game`` is a deterministic stream of games.
-    reward : {"win", "margin"}
-        Terminal reward convention (same meaning as in ``VecBriscola``; stored
-        with the game state and returned by the engine when the game ends).
+    reward : {"win", "margin", "trick_points", "trick_margin"}
+        Reward convention (same meaning as in ``VecBriscola``; stored with the
+        game state and validated by the engine).
     """
 
     def __init__(self, seed: int = 0, reward: str = "win") -> None:
-        if reward not in ("win", "margin"):
-            raise ValueError(f"reward must be 'win' or 'margin', got {reward!r}")
+        if reward not in REWARD_MODES:
+            raise ValueError(
+                f"reward must be one of {', '.join(map(repr, REWARD_MODES))}, got {reward!r}"
+            )
         self._seed0 = _as_u64(seed, "seed")
         self._next_seed = self._seed0
         self._reward = reward
@@ -396,8 +398,10 @@ class Game:
             seed = _as_u64(data.get("seed", 0), "seed")
             next_seed = _as_u64(data.get("next_seed", seed), "next_seed")
             reward = data.get("reward", "win")
-            if reward not in ("win", "margin"):
-                raise ValueError(f"reward must be 'win' or 'margin', got {reward!r}")
+            if reward not in REWARD_MODES:
+                raise ValueError(
+                    f"reward must be one of {', '.join(map(repr, REWARD_MODES))}, got {reward!r}"
+                )
             st = data["state"]
             if not isinstance(st, dict):
                 raise ValueError("game data 'state' must be a dict")

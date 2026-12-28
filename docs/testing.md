@@ -10,9 +10,9 @@ script re-implements the trick rule a third time.
 
 | Command | What it runs | Typical time |
 |---|---|---|
-| `pytest -q` (or `make test`) | 83 pytest tests, including the 50,000-game oracle cross-check | ~25–30 s |
-| `cargo test --release -p briscola-core` (or `make rust-test`) | 24 Rust rule/invariant tests on the core | ~5 s (+ build) |
-| `python scripts/verify_rules.py` (or `make verify`) | standalone rule audit, 41 checks | ~7 s |
+| `pytest -q` (or `make test`) | 96 pytest tests, including the 50,000-game oracle cross-check | ~25–30 s |
+| `cargo test --release -p briscola-core` (or `make rust-test`) | 25 Rust rule/invariant tests on the core | ~5 s (+ build) |
+| `python scripts/verify_rules.py` (or `make verify`) | standalone rule audit, 42 checks | ~7 s |
 | `python scripts/verify_rules.py --quick` (or `make verify-quick`) | shorter audit for CI | ~2 s |
 | `python scripts/smoke.py` | no-pytest end-to-end smoke script | ~1 s |
 | `python examples/random_selfplay.py` | tiny self-play example | <1 s |
@@ -60,7 +60,10 @@ reference, with all intermediate states compared:
   after trick 20.
 - 60–60 tie: crafted final trick, a real random-legal game ending 60–60, and
   batched reporting (`result == 2`, zero reward in both `"win"` and `"margin"`
-  modes, fresh game after auto-reset).
+  modes, fresh game after auto-reset). Rust unit tests and pytest also check
+  that the dense reward modes (`"trick_points"`, `"trick_margin"`) pay exactly
+  the completed trick's points on the completing step and sum over a game to
+  own points / 120 or the final margin respectively.
 - Card and point conservation over full games (every card played exactly once,
   120 points total, 40 decisions, 20 tricks).
 
@@ -87,7 +90,8 @@ reference.
   conservation (hands, stock, played/seen, briscola) every 10 steps.
 - 20,000-game `sample_games` runs for both policies.
 - Batch semantics: constructor/argument validation, exact reproducibility
-  (both reward modes, auto-reset on/off), slot independence from other slots'
+  (all four reward modes, including dense per-trick payouts checked against
+  `Step.points` deltas, auto-reset on/off), slot independence from other slots'
   actions and from batch size over traces spanning several auto-resets,
   auto-reset seed stream checked against the oracle's fresh deal, terminal
   handling with `auto_reset=False`, `ValueError` for illegal actions naming the
@@ -116,13 +120,14 @@ reference.
 ### 6. Wrappers and facade (`tests/test_wrappers.py`)
 
 `SelfPlayEnv` trajectories replayed against a fresh `VecBriscola`;
-`BriscolaGymEnv` complete episodes for both built-in opponents and both reward
-modes, seed determinism, callable opponents, illegal actions and render;
-PettingZoo AEC wrapper (including `pettingzoo.test.api_test` and a rollout
-compared step by step to the oracle); `Game` facade compared to the oracle
+`BriscolaGymEnv` complete episodes for both built-in opponents and all four
+reward modes, seed determinism, callable opponents, illegal actions, render,
+and the versioned `gym.make("BriscolaVec-v0")` registration; PettingZoo AEC
+wrapper (including `pettingzoo.test.api_test`, a rollout compared step by step
+to the oracle and dense-reward totals); `Game` facade compared to the oracle
 over full games, event log checks (17 draw events, 20 tricks), JSON round
-trips mid-game and at game end, card parsing/formatting, render smoke, real
-tie reporting.
+trips mid-game and at game end, reward modes, card parsing/formatting, render
+smoke, real tie reporting.
 
 ## The standalone rule audit (`scripts/verify_rules.py`)
 
@@ -151,7 +156,7 @@ briscola_vec rule audit
 ...
 == Non-RL Game facade: rules, history and JSON round-trip ==
 ...
-RULE AUDIT SUMMARY: 41 passed, 0 failed, 41 checks, 6.8s
+RULE AUDIT SUMMARY: 42 passed, 0 failed, 42 checks, 6.9s
 ```
 
 Options: `--games N` (differential games, default 3000; the pytest suite runs

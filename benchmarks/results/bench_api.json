@@ -1,6 +1,6 @@
 {
   "environment": {
-    "timestamp_utc": "2026-12-28 12:59:57 UTC",
+    "timestamp_utc": "2026-12-28 13:36:36 UTC",
     "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.31",
     "machine": "x86_64",
     "cpu_model": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
@@ -9,226 +9,226 @@
     "python_version": "3.12.16",
     "python_implementation": "CPython",
     "numpy_version": "2.5.5",
-    "briscola_vec_version": "0.1.0",
+    "briscola_vec_version": "0.2.0",
     "rustc_version": "rustc 1.101.0 (4fe83d837 2026-12-22)",
-    "git_commit": ""
+    "git_commit": "b67b300"
   },
   "batches": {
     "1": {
       "greedy_actions": {
-        "calls": 959590,
-        "seconds": 1.000000425,
-        "ns_per_call": 1042.1121781177378,
-        "ns_per_env": 1042.1121781177378
+        "calls": 1137218,
+        "seconds": 1.000000286,
+        "ns_per_call": 879.3391293489902,
+        "ns_per_env": 879.3391293489902
       },
       "step_full": {
-        "calls": 273723,
-        "seconds": 1.00000252,
-        "decisions": 273723,
-        "decisions_per_s": 273722.3102197783,
-        "games_per_s": 6842.982755683455,
-        "ns_per_decision": 3653.3375711942367,
-        "games_per_s_from_400": 6843.057755494457
+        "calls": 343790,
+        "seconds": 1.000002257,
+        "decisions": 343790,
+        "decisions_per_s": 343789.2240677213,
+        "games_per_s": 8594.980601128784,
+        "ns_per_decision": 2908.7590011344137,
+        "games_per_s_from_400": 8594.730601693032
       },
       "step_engine": {
-        "calls": 318848,
-        "seconds": 1.000000098,
-        "decisions": 318848,
-        "decisions_per_s": 318847.9687528991,
-        "games_per_s": 7970.999218842077,
-        "ns_per_decision": 3136.29095368326
+        "calls": 415857,
+        "seconds": 1.000001409,
+        "decisions": 415857,
+        "decisions_per_s": 415856.4140583126,
+        "games_per_s": 10395.98535205664,
+        "ns_per_decision": 2404.67614829136
       },
       "step_plus_policy": {
-        "calls": 226508,
-        "seconds": 1.000000568,
-        "decisions": 226508,
-        "decisions_per_s": 226507.87134352908,
-        "games_per_s": 5661.996783985827,
-        "ns_per_decision": 4414.857612093171
+        "calls": 276002,
+        "seconds": 1.00000168,
+        "decisions": 276002,
+        "decisions_per_s": 276001.53631741897,
+        "games_per_s": 6899.988408019474,
+        "ns_per_decision": 3623.1682379113195
       }
     },
     "16": {
       "greedy_actions": {
-        "calls": 811617,
-        "seconds": 1.0000008,
-        "ns_per_call": 1232.1092337888438,
-        "ns_per_env": 77.00682711180274
+        "calls": 1020131,
+        "seconds": 1.000000498,
+        "ns_per_call": 980.2667480941174,
+        "ns_per_env": 61.266671755882335
       },
       "step_full": {
-        "calls": 209102,
-        "seconds": 1.000001762,
-        "decisions": 3345632,
-        "decisions_per_s": 3345626.1050068033,
-        "games_per_s": 83631.85264067566,
-        "ns_per_decision": 298.89771558856444,
-        "games_per_s_from_400": 83640.65262517009
+        "calls": 278409,
+        "seconds": 1.000000522,
+        "decisions": 4454544,
+        "decisions_per_s": 4454541.674729247,
+        "games_per_s": 111359.94187011036,
+        "ns_per_decision": 224.48998640489353,
+        "games_per_s_from_400": 111363.54186823117
       },
       "step_engine": {
-        "calls": 342008,
-        "seconds": 1.000000993,
-        "decisions": 5472128,
-        "decisions_per_s": 5472122.566182292,
-        "games_per_s": 136799.8641577349,
-        "ns_per_decision": 182.74444475714017
+        "calls": 387542,
+        "seconds": 1.000001479,
+        "decisions": 6200672,
+        "decisions_per_s": 6200662.829219676,
+        "games_per_s": 155023.7707198431,
+        "ns_per_decision": 161.2730812079723
       },
       "step_plus_policy": {
-        "calls": 174533,
-        "seconds": 1.00000225,
-        "decisions": 2792528,
-        "decisions_per_s": 2792521.7168261367,
-        "games_per_s": 69807.8429323534,
-        "ns_per_decision": 358.09927420602406
+        "calls": 188373,
+        "seconds": 1.000000439,
+        "decisions": 3013968,
+        "decisions_per_s": 3013966.676868629,
+        "games_per_s": 75343.96692399852,
+        "ns_per_decision": 331.7886716116429
       }
     },
     "64": {
       "greedy_actions": {
-        "calls": 617210,
-        "seconds": 1.000000356,
-        "ns_per_call": 1620.19467604219,
-        "ns_per_env": 25.315541813159218
+        "calls": 689321,
+        "seconds": 1.000010883,
+        "ns_per_call": 1450.718726108736,
+        "ns_per_env": 22.667480095449
       },
       "step_full": {
-        "calls": 124782,
-        "seconds": 1.000004258,
-        "decisions": 7986048,
-        "decisions_per_s": 7986013.995552408,
-        "games_per_s": 199615.15003869115,
-        "ns_per_decision": 125.21891403607893,
-        "games_per_s_from_400": 199650.3498888102
+        "calls": 141915,
+        "seconds": 1.000004757,
+        "decisions": 9082560,
+        "decisions_per_s": 9082516.79446761,
+        "games_per_s": 227070.9198236344,
+        "ns_per_decision": 110.10164061674242,
+        "games_per_s_from_400": 227062.91986169023
       },
       "step_engine": {
-        "calls": 251598,
-        "seconds": 1.000052162,
-        "decisions": 16102272,
-        "decisions_per_s": 16101432.117097907,
-        "games_per_s": 402539.002760538,
-        "ns_per_decision": 62.10627680367094
+        "calls": 295221,
+        "seconds": 1.000001603,
+        "decisions": 18894144,
+        "decisions_per_s": 18894113.712735716,
+        "games_per_s": 472319.24287225364,
+        "ns_per_decision": 52.926536550160726
       },
       "step_plus_policy": {
-        "calls": 87700,
-        "seconds": 1.000004227,
-        "decisions": 5612800,
-        "decisions_per_s": 5612776.274794687,
-        "games_per_s": 140287.40700513058,
-        "ns_per_decision": 178.1649492232041
+        "calls": 88607,
+        "seconds": 1.00000615,
+        "decisions": 5670848,
+        "decisions_per_s": 5670813.124499285,
+        "games_per_s": 141759.12818136168,
+        "ns_per_decision": 176.3415542084711
       }
     },
     "256": {
       "greedy_actions": {
-        "calls": 285478,
-        "seconds": 1.000003965,
-        "ns_per_call": 3502.9107847189625,
-        "ns_per_env": 13.683245252808447
+        "calls": 354002,
+        "seconds": 1.000002192,
+        "ns_per_call": 2824.8489895537314,
+        "ns_per_env": 11.034566365444263
       },
       "step_full": {
-        "calls": 47795,
-        "seconds": 1.000006371,
-        "decisions": 12235520,
-        "decisions_per_s": 12235442.047998711,
-        "games_per_s": 305918.0509960971,
-        "ns_per_decision": 81.72978108000314,
-        "games_per_s_from_400": 305886.0511999678
+        "calls": 60069,
+        "seconds": 1.000005328,
+        "decisions": 15377664,
+        "decisions_per_s": 15377582.06824274,
+        "games_per_s": 384253.95269494003,
+        "ns_per_decision": 65.02972935291082,
+        "games_per_s_from_400": 384439.5517060685
       },
       "step_engine": {
-        "calls": 131920,
-        "seconds": 1.000001546,
-        "decisions": 33771520,
-        "decisions_per_s": 33771467.7893108,
-        "games_per_s": 844286.69473277,
-        "ns_per_decision": 29.610794716968616
+        "calls": 167279,
+        "seconds": 1.000002386,
+        "decisions": 42823424,
+        "decisions_per_s": 42823321.82355413,
+        "games_per_s": 1070589.4455735828,
+        "ns_per_decision": 23.35176154994052
       },
       "step_plus_policy": {
-        "calls": 27567,
-        "seconds": 1.000016632,
-        "decisions": 7057152,
-        "decisions_per_s": 7057034.627400078,
-        "games_per_s": 176381.06643010315,
-        "ns_per_decision": 141.70257803714586
+        "calls": 35863,
+        "seconds": 1.000004945,
+        "decisions": 9180928,
+        "decisions_per_s": 9180882.600535542,
+        "games_per_s": 229630.8644753752,
+        "ns_per_decision": 108.92198969428799
       }
     },
     "1024": {
       "greedy_actions": {
-        "calls": 87425,
-        "seconds": 1.000003733,
-        "ns_per_call": 11438.418450100085,
-        "ns_per_env": 11.170330517675865
+        "calls": 98103,
+        "seconds": 1.000005157,
+        "ns_per_call": 10193.42076185234,
+        "ns_per_env": 9.954512462746425
       },
       "step_full": {
-        "calls": 8254,
-        "seconds": 1.000072369,
-        "decisions": 8452096,
-        "decisions_per_s": 8451484.3745273,
-        "games_per_s": 210928.7352983552,
-        "ns_per_decision": 118.32241008620821,
-        "games_per_s_from_400": 211287.1093631825
+        "calls": 12742,
+        "seconds": 1.000021585,
+        "decisions": 13047808,
+        "decisions_per_s": 13047526.369143322,
+        "games_per_s": 325624.97138499265,
+        "ns_per_decision": 76.64288016807114,
+        "games_per_s_from_400": 326188.15922858304
       },
       "step_engine": {
-        "calls": 49243,
-        "seconds": 1.000010488,
-        "decisions": 50424832,
-        "decisions_per_s": 50424303.149908565,
-        "games_per_s": 1260530.779553184,
-        "ns_per_decision": 19.831706886004103
+        "calls": 62695,
+        "seconds": 1.000007334,
+        "decisions": 64199680,
+        "decisions_per_s": 64199209.163,
+        "games_per_s": 1604596.2318912353,
+        "ns_per_decision": 15.57651586425353
       },
       "step_plus_policy": {
-        "calls": 7050,
-        "seconds": 1.000065964,
-        "decisions": 7219200,
-        "decisions_per_s": 7218723.824101667,
-        "games_per_s": 180212.11248821183,
-        "ns_per_decision": 138.52864084663122
+        "calls": 8559,
+        "seconds": 1.000044715,
+        "decisions": 8764416,
+        "decisions_per_s": 8764024.116661623,
+        "games_per_s": 219126.20177188778,
+        "ns_per_decision": 114.10283526021585
       }
     },
     "4096": {
       "greedy_actions": {
-        "calls": 13313,
-        "seconds": 1.000115664,
-        "ns_per_call": 75123.23773754976,
-        "ns_per_env": 18.340634213268984
+        "calls": 12360,
+        "seconds": 1.000025863,
+        "ns_per_call": 80908.24134304207,
+        "ns_per_env": 19.75298860914113
       },
       "step_full": {
-        "calls": 2181,
-        "seconds": 1.000331819,
-        "decisions": 8933376,
-        "decisions_per_s": 8930412.719381869,
-        "games_per_s": 221110.63129143554,
-        "ns_per_decision": 111.97690761029202,
-        "games_per_s_from_400": 223260.3179845467
+        "calls": 2793,
+        "seconds": 1.000132034,
+        "decisions": 11440128,
+        "decisions_per_s": 11438617.71354881,
+        "games_per_s": 286682.1482092434,
+        "ns_per_decision": 87.4231506850273,
+        "games_per_s_from_400": 285965.4428387202
       },
       "step_engine": {
-        "calls": 15161,
-        "seconds": 1.000041458,
-        "decisions": 62099456,
-        "decisions_per_s": 62096881.58748314,
-        "games_per_s": 1552319.6439322017,
-        "ns_per_decision": 16.103868252887754
+        "calls": 16815,
+        "seconds": 1.000002483,
+        "decisions": 68874240,
+        "decisions_per_s": 68874068.9856867,
+        "games_per_s": 1720315.7284560462,
+        "ns_per_decision": 14.51925252460136
       },
       "step_plus_policy": {
-        "calls": 1671,
-        "seconds": 1.000342013,
-        "decisions": 6844416,
-        "decisions_per_s": 6842075.921088001,
-        "games_per_s": 171973.18293578457,
-        "ns_per_decision": 146.15447293092646
+        "calls": 2204,
+        "seconds": 1.000300768,
+        "decisions": 9027584,
+        "decisions_per_s": 9024869.608017735,
+        "games_per_s": 229307.0317826648,
+        "ns_per_decision": 110.80492499432849
       }
     }
   },
   "sample_games": [
     {
       "policy": "random",
-      "games": 1048576,
-      "seconds": 1.011860636000165,
-      "games_per_s": 1036285.0008129273,
-      "decisions_per_s": 41451400.03251709,
-      "ns_per_decision": 24.12463750839627
+      "games": 1572864,
+      "seconds": 1.146038033001787,
+      "games_per_s": 1372436.1275168497,
+      "decisions_per_s": 54897445.10067399,
+      "ns_per_decision": 18.215783961642376
     },
     {
       "policy": "greedy",
-      "games": 786432,
-      "seconds": 1.1925416270000824,
-      "games_per_s": 659458.7410573851,
-      "decisions_per_s": 26378349.642295405,
-      "ns_per_decision": 37.90987736384336
+      "games": 1048576,
+      "seconds": 1.2965994309997768,
+      "games_per_s": 808712.3709374669,
+      "decisions_per_s": 32348494.837498672,
+      "ns_per_decision": 30.913339400286123
     }
   ]
 }

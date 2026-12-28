@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "briscola-vec"
-version = "0.1.0"
+version = "0.2.0"
 description = "Fast, vectorized, self-contained 2-player Briscola simulator for reinforcement learning (Rust core + NumPy bindings)"
 readme = "README.md"
 requires-python = ">=3.10"

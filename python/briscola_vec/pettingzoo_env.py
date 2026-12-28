@@ -5,8 +5,10 @@ Two agents, ``"seat_0"`` and ``"seat_1"``. ``observe(agent)`` returns the
 policy observation from that agent's perspective when it is that agent's turn
 to act, and an all-zero vector otherwise (no hidden-information leakage).
 The legal-action mask is in ``infos[agent]["action_mask"]`` for the acting
-agent. Rewards are the terminal per-seat rewards, delivered on the final
-step of the game; non-terminal steps give 0.
+agent. Rewards follow the configured ``reward`` mode: terminal rewards
+(``"win"`` / ``"margin"``) are delivered on the final step only, while the
+dense modes (``"trick_points"`` / ``"trick_margin"``) pay out on every step
+that completes a trick.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 
 from .obs import NUM_CARDS, OBS_DIM
-from .vec_env import VecBriscola
+from .vec_env import REWARD_MODES, VecBriscola
 
 try:  # optional dependency
     from pettingzoo import AECEnv
@@ -52,8 +54,10 @@ class BriscolaAECEnv(_AECBase):
                 "BriscolaAECEnv requires pettingzoo; install it with "
                 "pip install 'briscola-vec[pettingzoo]'"
             )
-        if reward not in ("win", "margin"):
-            raise ValueError(f"reward must be 'win' or 'margin', got {reward!r}")
+        if reward not in REWARD_MODES:
+            raise ValueError(
+                f"reward must be one of {', '.join(map(repr, REWARD_MODES))}, got {reward!r}"
+            )
         if render_mode not in (None, "ansi", "human"):
             raise ValueError(f"render_mode must be None, 'ansi' or 'human', got {render_mode!r}")
         if isinstance(seed, bool):
@@ -186,10 +190,11 @@ class BriscolaAECEnv(_AECBase):
         self._clear_rewards()
         r0 = float(step.rewards[0, 0])
         r1 = float(step.rewards[0, 1])
+        # Terminal modes: zero here unless done. Dense modes: per-trick payout.
+        self.rewards[AGENTS[0]] = r0
+        self.rewards[AGENTS[1]] = r1
         done = bool(step.done[0])
         if done:
-            self.rewards[AGENTS[0]] = r0
-            self.rewards[AGENTS[1]] = r1
             zero_mask = np.zeros(NUM_CARDS, dtype=np.int8)
             for ag in self.agents:
                 self.terminations[ag] = True

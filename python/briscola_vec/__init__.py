@@ -24,14 +24,22 @@ from .cards import (
     parse_card,
 )
 from .game import Event, Game, Position
-from .gym_env import BriscolaGymEnv
+from .gym_env import GYM_ENV_ID, BriscolaGymEnv, register_gymnasium_envs
 from .obs import LAYOUT, OBS_DIM, OBS_VERSION, describe_layout, layout_dict
 from .pettingzoo_env import BriscolaAECEnv
 from .policies import GreedyPolicy, RandomPolicy, greedy_from_obs
 from .selfplay import SelfPlayEnv, Trajectory
-from .vec_env import EngineStep, Step, VecBriscola, sample_games
+from .vec_env import (
+    DENSE_REWARD_MODES,
+    REWARD_MODES,
+    TERMINAL_REWARD_MODES,
+    EngineStep,
+    Step,
+    VecBriscola,
+    sample_games,
+)
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "VecBriscola",
@@ -41,6 +49,11 @@ __all__ = [
     "Trajectory",
     "BriscolaGymEnv",
     "BriscolaAECEnv",
+    "GYM_ENV_ID",
+    "register_gymnasium_envs",
+    "REWARD_MODES",
+    "TERMINAL_REWARD_MODES",
+    "DENSE_REWARD_MODES",
     "Game",
     "Position",
     "Event",

@@ -164,7 +164,7 @@ def _greedy_step(obs, info_mask):
 
 
 @pytest.mark.parametrize("opponent", ["random", "greedy"])
-@pytest.mark.parametrize("reward_mode", ["win", "margin"])
+@pytest.mark.parametrize("reward_mode", ["win", "margin", "trick_points", "trick_margin"])
 def test_gym_env_full_episodes(opponent, reward_mode):
     env = BriscolaGymEnv(opponent=opponent, seed=4, reward=reward_mode)
     obs, info = env.reset(seed=7)
@@ -187,7 +187,10 @@ def test_gym_env_full_episodes(opponent, reward_mode):
         n_steps += 1
         if term:
             break
-        assert rew == 0.0
+        if reward_mode in ("win", "margin"):
+            assert rew == 0.0  # terminal-only modes pay nothing mid-episode
+        else:
+            assert np.isfinite(rew)
         assert obs.shape == (OBS_DIM,) and obs.dtype == np.float32
         assert np.all(np.isfinite(obs)) and np.all((obs >= 0.0) & (obs <= 1.0))
         assert info["next_seat"] == 0
@@ -202,8 +205,10 @@ def test_gym_env_full_episodes(opponent, reward_mode):
     assert info["next_seat"] == 2
     if reward_mode == "win":
         expected = 1.0 if p[0] > p[1] else (-1.0 if p[1] > p[0] else 0.0)
-    else:
+    elif reward_mode in ("margin", "trick_margin"):
         expected = (p[0] - p[1]) / 120.0
+    else:  # trick_points: the agent's game return equals its own final points / 120
+        expected = p[0] / 120.0
     assert abs(total_reward - expected) < 1e-6
     # Terminal observation is zero and terminal info mask matches.
     assert np.all(obs == 0.0)
@@ -626,3 +631,74 @@ def test_game_reports_real_tie(tie_game):
     assert ev.done and ev.result == 2 and ev.next_seat is None
     assert "tie 60-60" in g.render()
     assert g.position.result == 2 and g.position.winner == 2
+
+
+def test_gymnasium_versioned_registration_and_dense_reward():
+    gym = pytest.importorskip("gymnasium")
+    import briscola_vec
+    from briscola_vec import GYM_ENV_ID
+
+    assert GYM_ENV_ID == "BriscolaVec-v0"
+    assert GYM_ENV_ID in gym.envs.registry
+    env = gym.make("BriscolaVec-v0", opponent="greedy", reward="trick_margin", seed=0)
+    assert isinstance(env.unwrapped, BriscolaGymEnv)
+    obs, info = env.reset(seed=3)
+    assert obs.shape == (OBS_DIM,) and obs.dtype == np.float32
+    assert info["mask"].dtype == np.bool_
+    total = 0.0
+    while True:
+        a = _greedy_step(obs, info["mask"])
+        obs, r, term, trunc, info = env.step(a)
+        total += r
+        assert trunc is False
+        if term:
+            break
+    p = info["points"]
+    assert abs(total - (p[0] - p[1]) / 120.0) < 1e-6
+    env.close()
+    assert briscola_vec.GYM_ENV_ID == "BriscolaVec-v0"
+
+
+def test_pettingzoo_dense_reward_modes():
+    pytest.importorskip("pettingzoo")
+    from briscola_vec.pettingzoo_env import env as aec_env
+
+    for reward_mode in ("trick_points", "trick_margin"):
+        e = aec_env(seed=11, reward=reward_mode)
+        e.reset(seed=11)
+        ref = reference.new_game(11, env_index=0, game_counter=0)
+        rng = np.random.default_rng(4)
+        totals = {"seat_0": 0.0, "seat_1": 0.0}
+        while e.agents:
+            agent = e.agent_selection
+            obs, reward, term, trunc, info = e.last()
+            if term or trunc:
+                e.step(None)
+                continue
+            legal = [int(c) for c in np.flatnonzero(info["action_mask"])]
+            card = int(rng.choice(legal))
+            reference.step(ref, card)
+            e.step(card)
+            totals["seat_0"] += e.rewards["seat_0"]
+            totals["seat_1"] += e.rewards["seat_1"]
+        p = tuple(ref.points)
+        if reward_mode == "trick_points":
+            assert abs(totals["seat_0"] - p[0] / 120.0) < 1e-5
+            assert abs(totals["seat_1"] - p[1] / 120.0) < 1e-5
+        else:
+            d = (p[0] - p[1]) / 120.0
+            assert abs(totals["seat_0"] - d) < 1e-5
+            assert abs(totals["seat_1"] + d) < 1e-5
+    with pytest.raises(ValueError, match="trick_margin"):
+        aec_env(seed=0, reward="dense")
+
+
+def test_game_accepts_dense_reward_modes():
+    for mode in ("win", "margin", "trick_points", "trick_margin"):
+        g = Game(seed=2, reward=mode)
+        assert g.reward_mode == mode
+        g.play(g.legal_moves[0])
+        g2 = Game.from_dict(json.loads(json.dumps(g.to_dict())))
+        assert g2.reward_mode == mode and g2.position == g.position
+    with pytest.raises(ValueError, match="trick_points"):
+        Game(seed=0, reward="dense")

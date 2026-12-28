@@ -45,8 +45,11 @@ over or the card is not in the acting seat's hand.
 ### `Game(seed=0, reward="win")`
 
 - `seed` — seed of the first game (`0 <= seed < 2**64`).
-- `reward` — `"win"` or `"margin"` (stored with the state, same meaning as in
-  `VecBriscola`; the facade itself does not use rewards).
+- `reward` — `"win"`, `"margin"`, `"trick_points"` or `"trick_margin"`
+  (stored with the state, same meaning as in `VecBriscola`; see
+  [rules.md](rules.md#rewards-decided-by-the-reward-option)). The facade itself
+  does not use rewards; `Event.points` and `Event.trick_cards` give the
+  per-trick points for custom scoring.
 - `reset(seed=None) -> Position` — start a new game. `seed=None` uses the next
   seed of the stream (`seed + 1` after each game), so a `Game` is a
   deterministic sequence of games.

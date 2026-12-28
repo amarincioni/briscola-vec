@@ -291,6 +291,14 @@ impl VecBriscola {
     /// complete, points update, cards are drawn, and the next seat to act is
     /// the trick winner (or the other seat while the trick is still open).
     ///
+    /// Rewards depend on the reward mode:
+    /// * `Win` / `Margin` (terminal): zero on every non-terminal step; on the
+    ///   step that ends the game they hold the terminal reward for both seats.
+    /// * `TrickPoints` / `TrickMargin` (dense, per trick): on every step that
+    ///   completes a trick the winner gets `trick_points / 120` (loser `0`) or
+    ///   `+trick_points / 120` / `-trick_points / 120` respectively; steps
+    ///   where the leader just plays return `[0.0, 0.0]`.
+    ///
     /// Auto-reset (`self.auto_reset`): when a slot's game ends, `done`,
     /// `rewards`, `points` and `trick_winner` report the finished game, while
     /// `obs`, `mask` and `next_seat` already describe the freshly dealt next
@@ -309,6 +317,7 @@ impl VecBriscola {
         for i in 0..n {
             let env = &mut self.envs[i];
             let card = actions[i] as u8;
+            let points_before = env.points;
             let trick_winner = env.play(card);
 
             out.trick_winner[i] = trick_winner;
@@ -316,10 +325,25 @@ impl VecBriscola {
             out.points[rewards_idx] = env.points[0];
             out.points[rewards_idx + 1] = env.points[1];
 
+            // Rewards: terminal modes pay only on `done`; dense modes pay the
+            // trick's points on every step that completes a trick (the step's
+            // trick points are exactly what the winner's total just gained).
+            let r = if reward_mode.is_dense() {
+                let trick_points = if trick_winner < 2 {
+                    env.points[trick_winner as usize] - points_before[trick_winner as usize]
+                } else {
+                    0
+                };
+                trick_rewards(reward_mode, trick_points, trick_winner)
+            } else if env.done {
+                terminal_rewards(reward_mode, env.points)
+            } else {
+                [0.0, 0.0]
+            };
+            out.rewards[rewards_idx] = r[0];
+            out.rewards[rewards_idx + 1] = r[1];
+
             if env.done {
-                let r = terminal_rewards(reward_mode, env.points);
-                out.rewards[rewards_idx] = r[0];
-                out.rewards[rewards_idx + 1] = r[1];
                 out.done[i] = 1;
                 if auto_reset {
                     let next_counter = env.game_counter + 1;
@@ -341,8 +365,6 @@ impl VecBriscola {
                     out.next_seat[i] = NO_SEAT;
                 }
             } else {
-                out.rewards[rewards_idx] = 0.0;
-                out.rewards[rewards_idx + 1] = 0.0;
                 out.done[i] = 0;
                 if let Some(o) = obs.as_deref_mut() {
                     encode_obs(env, &mut o[i * OBS_DIM..(i + 1) * OBS_DIM]);

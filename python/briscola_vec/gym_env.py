@@ -19,7 +19,7 @@ import numpy as np
 
 from .obs import NUM_CARDS, OBS_DIM
 from .policies import greedy_from_obs
-from .vec_env import Step, VecBriscola
+from .vec_env import REWARD_MODES, Step, VecBriscola
 
 try:  # optional dependency
     import gymnasium as _gym
@@ -46,8 +46,13 @@ class BriscolaGymEnv(_GymBase):
         Seed of the first game. ``reset(seed=s)`` deals the game with seed
         ``s`` (and re-seeds the built-in random opponent deterministically);
         ``reset()`` without a seed advances an internal seed counter.
-    reward : {"win", "margin"}
-        Terminal reward mode (same as ``VecBriscola``).
+    reward : {"win", "margin", "trick_points", "trick_margin"}
+        Reward mode (same as ``VecBriscola``). With the terminal modes the
+        reward of ``step`` is the terminal reward on the final step and zero
+        before; with the dense modes it is the sum of the agent's per-trick
+        rewards earned during that ``step`` (its own and the opponent's
+        auto-played moves). Total episode reward equals ``+1/0/-1`` (win),
+        margin (margin), own points/120 (trick_points) or margin (trick_margin).
     render_mode : {None, "ansi", "human"}
         ``"ansi"`` makes ``render()`` return text, ``"human"`` prints it.
 
@@ -63,7 +68,7 @@ class BriscolaGymEnv(_GymBase):
     * Illegal actions raise ``ValueError`` (the game state is left unchanged).
     """
 
-    metadata = {"render_modes": ["ansi", "human"], "name": "briscola_vec_gym_v0"}
+    metadata = {"render_modes": ["ansi", "human"], "name": "BriscolaVec-v0"}
 
     def __init__(
         self,
@@ -72,8 +77,10 @@ class BriscolaGymEnv(_GymBase):
         reward: str = "win",
         render_mode: Optional[str] = None,
     ) -> None:
-        if reward not in ("win", "margin"):
-            raise ValueError(f"reward must be 'win' or 'margin', got {reward!r}")
+        if reward not in REWARD_MODES:
+            raise ValueError(
+                f"reward must be one of {', '.join(map(repr, REWARD_MODES))}, got {reward!r}"
+            )
         if render_mode not in (None, "ansi", "human"):
             raise ValueError(
                 f"render_mode must be None, 'ansi' or 'human', got {render_mode!r}"
@@ -244,3 +251,27 @@ class BriscolaGymEnv(_GymBase):
 
     def close(self) -> None:
         pass
+
+
+#: Gymnasium environment id under which ``BriscolaGymEnv`` is registered when
+#: gymnasium is installed and this package is imported. The version suffix is
+#: the Gymnasium convention: bump it (``-v1``, ...) if the environment's
+#: observation, action space, reward semantics or episode behaviour change.
+GYM_ENV_ID = "BriscolaVec-v0"
+
+
+def register_gymnasium_envs() -> bool:
+    """Register :data:`GYM_ENV_ID` with Gymnasium (no-op without gymnasium)."""
+    if _gym is None:
+        return False
+    try:
+        from gymnasium.envs.registration import register, registry
+
+        if GYM_ENV_ID not in registry:
+            register(id=GYM_ENV_ID, entry_point="briscola_vec.gym_env:BriscolaGymEnv")
+        return True
+    except Exception:  # pragma: no cover - defensive against gymnasium changes
+        return False
+
+
+register_gymnasium_envs()

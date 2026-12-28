@@ -11,10 +11,52 @@ pub const RESULT_UNDECIDED: u8 = 255;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RewardMode {
-    /// +1 winner, -1 loser, 0 tie (per seat).
+    /// Terminal only: +1 winner, -1 loser, 0 tie (per seat).
     Win,
-    /// (own points - opponent points) / 120 per seat.
+    /// Terminal only: (own points - opponent points) / 120 per seat.
     Margin,
+    /// Dense per trick: the trick winner receives `trick_points / 120` on the
+    /// step that completes the trick, the loser receives 0. Not zero-sum.
+    /// A seat's return over a game equals its final points / 120.
+    TrickPoints,
+    /// Dense per trick: the trick winner receives `+trick_points / 120` and
+    /// the loser `-trick_points / 120` on the step that completes the trick.
+    /// Zero-sum on every step; the return over a game equals `Margin`.
+    TrickMargin,
+}
+
+impl RewardMode {
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "win" => Some(RewardMode::Win),
+            "margin" => Some(RewardMode::Margin),
+            "trick_points" => Some(RewardMode::TrickPoints),
+            "trick_margin" => Some(RewardMode::TrickMargin),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RewardMode::Win => "win",
+            RewardMode::Margin => "margin",
+            RewardMode::TrickPoints => "trick_points",
+            RewardMode::TrickMargin => "trick_margin",
+        }
+    }
+
+    /// Dense modes emit a reward on every step that completes a trick.
+    #[inline]
+    pub fn is_dense(self) -> bool {
+        matches!(self, RewardMode::TrickPoints | RewardMode::TrickMargin)
+    }
+
+    /// Whether the two seats' rewards sum to zero on every step. Only
+    /// `TrickPoints` is not zero-sum (its two-seat sum is the trick's points).
+    #[inline]
+    pub fn is_zero_sum(self) -> bool {
+        !matches!(self, RewardMode::TrickPoints)
+    }
 }
 
 /// Why a step request was rejected. Validation runs before any state is
@@ -304,7 +346,10 @@ impl EnvState {
     }
 }
 
-/// Terminal reward for both seats.
+/// Terminal reward for both seats (used by the terminal-only modes `Win` and
+/// `Margin`). For the dense modes this returns the terminal values as well
+/// (tie / margin) so it stays useful for analysis, but `step` uses
+/// [`trick_rewards`] for them instead.
 #[inline]
 pub fn terminal_rewards(mode: RewardMode, points: [u16; 2]) -> [f32; 2] {
     match mode {
@@ -317,10 +362,40 @@ pub fn terminal_rewards(mode: RewardMode, points: [u16; 2]) -> [f32; 2] {
                 [0.0, 0.0]
             }
         }
-        RewardMode::Margin => {
+        RewardMode::Margin | RewardMode::TrickMargin | RewardMode::TrickPoints => {
             let d = (points[0] as i32 - points[1] as i32) as f32 / 120.0;
             [d, -d]
         }
+    }
+}
+
+/// Per-step rewards for the two seats on a step that completed a trick worth
+/// `trick_points` points won by seat `winner` (0 or 1).
+///
+/// Returns `[0.0, 0.0]` for the terminal-only modes (`Win`, `Margin`), for
+/// `winner == NO_SEAT` (trick still open) and for a trick worth 0 points.
+#[inline]
+pub fn trick_rewards(mode: RewardMode, trick_points: u16, winner: u8) -> [f32; 2] {
+    if winner >= 2 {
+        return [0.0, 0.0];
+    }
+    let v = trick_points as f32 / 120.0;
+    match mode {
+        RewardMode::TrickPoints => {
+            if winner == 0 {
+                [v, 0.0]
+            } else {
+                [0.0, v]
+            }
+        }
+        RewardMode::TrickMargin => {
+            if winner == 0 {
+                [v, -v]
+            } else {
+                [-v, v]
+            }
+        }
+        RewardMode::Win | RewardMode::Margin => [0.0, 0.0],
     }
 }
 

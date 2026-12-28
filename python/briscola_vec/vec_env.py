@@ -18,6 +18,13 @@ from .obs import NUM_CARDS, OBS_DIM, OBS_VERSION
 _U64_LIMIT = 1 << 64
 _INT64_MAX = (1 << 63) - 1
 
+#: Supported reward modes (see docs/rules.md and the ``VecBriscola`` docstring).
+REWARD_MODES = ("win", "margin", "trick_points", "trick_margin")
+#: Terminal-only modes: rewards are zero except on the step that ends a game.
+TERMINAL_REWARD_MODES = ("win", "margin")
+#: Dense per-trick modes: a reward is emitted on every step that completes a trick.
+DENSE_REWARD_MODES = ("trick_points", "trick_margin")
+
 
 @dataclass
 class Step:
@@ -38,8 +45,15 @@ class Step:
     done : bool [n]
         True iff the action just taken ended a game in that slot.
     rewards : float32 [n, 2]
-        Terminal reward per seat on ``done`` slots, zeros elsewhere. Always
-        zero-sum for both ``"win"`` and ``"margin"`` modes.
+        Per-seat reward of the decision just taken. For the terminal modes
+        ``"win"`` and ``"margin"`` it is the terminal reward on ``done`` slots
+        and zeros elsewhere (always zero-sum). For the dense modes
+        ``"trick_points"`` and ``"trick_margin"`` a trick that completes on
+        this step pays the winner (and, in ``"trick_margin"``, charges the
+        loser) ``trick_points / 120``; steps where only the leader plays
+        return zeros. ``"trick_points"`` is not zero-sum (the two seats'
+        rewards sum to the trick's points / 120); the other three modes are
+        zero-sum on every step.
     points : uint16 [n, 2]
         Current collected points when not done; final points of the finished
         game when ``done``.
@@ -97,9 +111,16 @@ class VecBriscola:
         Base seed. With ``seed=0`` (default) slot ``i`` of game ``k`` uses
         ``game_seed(seed, i, k)`` from docs/rules.md; any slot's trajectory is
         independent of the other slots and of the batch size.
-    reward : {"win", "margin"}
-        ``"win"``: terminal reward +1 / 0 / -1 per seat. ``"margin"``:
-        ``(own_points - opp_points) / 120``.
+    reward : {"win", "margin", "trick_points", "trick_margin"}
+        ``"win"`` (default): terminal reward +1 / 0 / -1 per seat on the step
+        that ends the game, zeros before. ``"margin"``: terminal
+        ``(own_points - opp_points) / 120`` per seat. ``"trick_points"``
+        (dense): on every step that completes a trick, the winner gets
+        ``trick_points / 120`` and the loser 0 (a seat's game return equals its
+        final points / 120). ``"trick_margin"`` (dense, zero-sum): the winner
+        gets ``+trick_points / 120``, the loser ``-trick_points / 120`` (game
+        return equals ``"margin"``). The dense modes are per-trick
+        redistributions of the point-based objective, not the win objective.
     auto_reset : bool
         If True (default), a slot whose game ends on a step reports terminal
         ``done`` / ``rewards`` / ``points`` / ``trick_winner`` for the
@@ -121,8 +142,10 @@ class VecBriscola:
         num_envs = int(num_envs)
         if num_envs < 1:
             raise ValueError(f"num_envs must be >= 1, got {num_envs}")
-        if reward not in ("win", "margin"):
-            raise ValueError(f"reward must be 'win' or 'margin', got {reward!r}")
+        if reward not in REWARD_MODES:
+            raise ValueError(
+                f"reward must be one of {', '.join(map(repr, REWARD_MODES))}, got {reward!r}"
+            )
         seed = _as_u64(seed, "seed")
         self._vec = _ext.VecBriscola(num_envs, seed, reward, bool(auto_reset))
         self._num_envs = num_envs

@@ -18,7 +18,7 @@ rust-test: ## Rust core rule/invariant tests (cargo test, release profile)
 test: ## full pytest suite (includes the 50,000-game reference cross-check)
 	$(PYTHON) -m pytest -q
 
-verify: ## standalone rule audit: 41 checks over rules, deals, leakage, batches (~7 s)
+verify: ## standalone rule audit: 42 checks over rules, deals, leakage, batches (~7 s)
 	$(PYTHON) scripts/verify_rules.py
 
 verify-quick: ## shorter rule audit (CI / pre-commit, ~2 s)

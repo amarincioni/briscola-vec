@@ -1,4 +1,4 @@
-# API reference (`briscola_vec`, v0.1.0)
+# API reference (`briscola_vec`, v0.2.0)
 
 All array shapes below use `n = num_envs`; `obs_dim = 171` (see
 [obs.md](obs.md)).
@@ -16,8 +16,19 @@ class VecBriscola:
 - **`seed`** (`int`, `0 <= seed < 2**64`): base seed. Slot `i` plays game `k`
   (0-based) on the SplitMix64 stream `game_seed(slot_base_seed, i, k)` (see
   [rules.md](rules.md#rng-shared-by-the-rust-engine-and-the-python-oracle)).
-- **`reward`**: `"win"` → terminal reward `+1 / -1` per seat (`0` on a
-  60–60 tie); `"margin"` → `(own_points - opp_points) / 120`.
+- **`reward`**: one of four modes (exact formulas in
+  [rules.md](rules.md#rewards-decided-by-the-reward-option)):
+  - `"win"` (default): terminal reward `+1 / -1` per seat (`0` on a 60–60
+    tie), paid only on the step that ends the game.
+  - `"margin"`: terminal `(own_points - opp_points) / 120` per seat.
+  - `"trick_points"` (dense): on every step that completes a trick, the trick
+    winner receives `trick_points / 120` and the loser `0`. Return over a game
+    = own points / 120. Not zero-sum on a step.
+  - `"trick_margin"` (dense, zero-sum): winner `+trick_points / 120`, loser
+    `−trick_points / 120` on every step that completes a trick. Return over a
+    game = `"margin"`.
+
+  Steps where only the leader plays (trick still open) always return zeros.
 - **`auto_reset`**: see below.
 
 `Step` is a dataclass of NumPy arrays — no per-env Python objects:
@@ -28,7 +39,7 @@ class VecBriscola:
 | `mask` | `bool [n, 40]` | Legal cards (`True` = in the acting seat's hand). `action = card id`; all other ids are masked out. |
 | `next_seat` | `uint8 [n]` | Seat that must act next: `0`, `1`, or `2` ("no seat", terminal without auto-reset). Also available as the alias **`Step.seat`**. |
 | `done` | `bool [n]` | `True` iff the action just taken finished a game in that slot. |
-| `rewards` | `float32 [n, 2]` | Terminal reward per seat on `done` slots, zeros otherwise. Always zero-sum. |
+| `rewards` | `float32 [n, 2]` | Per-seat reward of this decision. `"win"`/`"margin"`: terminal reward on `done` slots, zeros otherwise (zero-sum). `"trick_points"`/`"trick_margin"`: the trick payout on steps that complete a trick (`"trick_points"` is not zero-sum; sum of both seats = trick points / 120), zeros otherwise. |
 | `points` | `uint16 [n, 2]` | Current collected points, or the final points of the finished game on `done` slots. |
 | `trick_winner` | `uint8 [n]` | Winner (`0`/`1`) of the trick completed by this step, or `2` if the trick is still open (leader just played). |
 
@@ -143,9 +154,11 @@ per seat on `done` steps, else zeros), `done bool[T,n]`, `points uint16[T,n,2]`,
 (the state after the last step, for bootstrapping). `steps=40` is exactly one
 game per slot. `traj.for_seat(s)` returns flat arrays (`t`, `env`, `obs`,
 `mask`, `action`, `rewards`, `done`, `points`) for the decisions made by seat
-`s`. Note that the terminal reward of a game is attached to the step that
-ended it (which belongs to whichever seat played last), not necessarily to the
-last decision of each seat.
+`s`. Note that for the terminal reward modes the terminal reward of a game is
+attached to the step that ended it (which belongs to whichever seat played
+last), not necessarily to the last decision of each seat; the dense modes
+(`"trick_points"` / `"trick_margin"`) instead put the per-trick payout of each
+decision in `rewards`.
 
 ## `BriscolaGymEnv`
 
@@ -164,15 +177,33 @@ receives seat 1's own policy observation. Opponent moves are auto-played
 inside `reset`/`step`, so the env only returns at agent decision points (the
 agent plays exactly 20 cards per game). `info` contains `mask` (bool[40]),
 `next_seat`, `points` (seat 0, seat 1), `trick_winner`, `result` (`None` while
-playing, else `0`/`1`/`2`). `truncated` is always `False`; terminal `reward`
-is the agent's terminal reward. Illegal actions raise `ValueError` and leave
-the state unchanged; stepping after `terminated` raises `RuntimeError`.
+playing, else `0`/`1`/`2`). `truncated` is always `False`. For the terminal
+modes the returned `reward` is zero on every non-terminal step and the agent's
+terminal reward on the last step; for the dense modes it is the sum of the
+agent's per-trick payouts during that env step (so the episode return equals
+own points / 120 for `"trick_points"` and the point margin for
+`"trick_margin"`). Illegal actions raise `ValueError` and leave the state
+unchanged; stepping after `terminated` raises `RuntimeError`.
 `gymnasium` is optional: without it the class is still a duck-typed env with
 the same methods (the `observation_space`/`action_space` attributes are only
 created when `gymnasium` is installed). `render()` returns the text board
 (prints it for `render_mode="human"`). Note that Gymnasium's generic
 `env_checker.check_env` is not applicable because it samples unmasked actions,
 which this env rejects by design.
+
+When `gymnasium` is installed and `briscola_vec` is imported, the env is also
+registered under the versioned Gymnasium id **`BriscolaVec-v0`**:
+
+```python
+import gymnasium as gym
+import briscola_vec  # registers "BriscolaVec-v0"
+
+env = gym.make("BriscolaVec-v0", opponent="greedy", reward="trick_margin", seed=0)
+obs, info = env.reset(seed=123)
+```
+
+`briscola_vec.GYM_ENV_ID` is that id and `register_gymnasium_envs()` re-runs
+the (idempotent) registration.
 
 ## PettingZoo AEC wrapper (optional)
 
@@ -184,10 +215,26 @@ env = briscola_aec_env(seed=0, reward="win", render_mode=None)   # BriscolaAECEn
 Agents are `"seat_0"` and `"seat_1"`. `observe(agent)` returns the 171-float
 policy observation from that seat's perspective when it is that seat's turn,
 and zeros otherwise. `infos[agent]["action_mask"]` is an `int8[40]` legal-card
-mask for the acting agent. Rewards are the terminal per-seat rewards delivered
-on the final step. `env.reset(seed=...)`, `step(action)`, `last()`,
+mask for the acting agent. Rewards follow the `reward` mode: terminal modes
+deliver the terminal per-seat rewards on the final step, dense modes pay out
+per trick. `env.reset(seed=...)`, `step(action)`, `last()`,
 `agent_iter()`, `render()`, `close()` follow the PettingZoo AEC API; the
 wrapper passes `pettingzoo.test.api_test`.
+
+## Versioning
+
+| Thing | Current value | When it changes |
+|---|---|---|
+| Package version (`briscola_vec.__version__`, `pyproject.toml`, `Cargo.toml`) | `0.2.0` (semver) | Backward-compatible additions → minor bump (0.2 → 0.3); breaking changes → 0.x minor before 1.0, major after |
+| Policy observation encoding (`OBS_VERSION`, `OBS_DIM`) | `1` / `171` | Any change to the layout; checked at import time against the compiled extension |
+| `Game` JSON state (`STATE_VERSION`, `"version"` key) | `1` | Any change to `Game.to_dict()` / `from_dict()` |
+| Gymnasium env id (`GYM_ENV_ID`) | `BriscolaVec-v0` | Gymnasium convention: bump `-vN` when the env's observation, action space, reward semantics, termination or dynamics change; the class itself is also importable directly |
+| PettingZoo env `metadata["name"]` | `briscola_vec_aec_v0` | Same convention for the AEC wrapper |
+| Rules | [rules.md](rules.md) | Authoritative; a rule change is a breaking change |
+
+The observation layout, rules and seeds did not change between 0.1.0 and
+0.2.0; 0.2.0 added the two dense reward modes, `observe()`, the
+`BriscolaVec-v0` Gymnasium registration and the rule-audit tooling.
 
 ## Single-game facade for non-RL use
 

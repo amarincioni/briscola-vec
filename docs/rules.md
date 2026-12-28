@@ -82,16 +82,53 @@ After 20 tricks both hands are empty and all 120 points have been collected.
 
 - Higher total points wins the game.
 - 60–60 is a tie ("draw"). Ties are possible and are reported as such
-  (`winner = 2`, reward `0` for both seats in both reward modes).
+  (`winner = 2`, reward `0` for both seats in both terminal reward modes).
 
 ## Rewards (decided by the `reward` option)
 
-Terminal reward for seat `s`, assigned only on the step that ends the game;
-all non-terminal steps return `[0, 0]`.
+There are two **terminal** reward modes and two **dense per-trick** reward
+modes. All rewards are `float32` values in `[-1, 1]`, and every mode is exactly
+reproducible in closed form:
 
-- `reward="win"` (default): winner gets `+1`, loser `-1`, tie gives `[0, 0]`.
-- `reward="margin"`: `points[0] - points[1]` divided by 120 for seat 0, and
-  the negation for seat 1. Zero-sum, range `[-1, 1]`.
+| `reward` | when paid | seat 0 / seat 1 | zero-sum? | game return (per seat) |
+|---|---|---|---|---|
+| `"win"` (default) | only on the step that ends the game | winner `+1`, loser `-1`, tie `0` | yes | `+1 / 0 / -1` (win / tie / loss) |
+| `"margin"` | only on the step that ends the game | `+(p0−p1)/120`, `−(p0−p1)/120` | yes | final point margin / 120 |
+| `"trick_points"` | every step that completes a trick | winner `+trick_pts/120`, loser `0` | no | own final points / 120 |
+| `"trick_margin"` | every step that completes a trick | winner `+trick_pts/120`, loser `−trick_pts/120` | yes | final point margin / 120 |
+
+Details:
+
+- `p0`, `p1` are the final points of the two seats (sum 120). `trick_pts` is
+  the sum of the point values of the two cards played in the completed trick
+  (0..22; `A + A` of different suits = 22).
+- Dense modes pay **nothing** on steps where the leader plays and the trick is
+  still open (`trick_winner == 2`), and nothing for a trick worth 0 points.
+  They pay the last trick on the step that ends the game; there is no extra
+  terminal bonus.
+- `"trick_points"` is the only non-zero-sum mode: the two seats' rewards on a
+  trick sum to `trick_pts/120`. Its game return for a seat is
+  `own_points/120 = (1 + margin)/2`, a positive affine transform of `"margin"`.
+- `"trick_margin"` sums to exactly the `"margin"` terminal reward over a game
+  (γ = 1), just paid per trick.
+
+Which objective is "right"?
+
+- `"win"` is the game-theoretic payoff: maximize the probability of winning
+  (having more than 60 points). Because the win condition is a threshold, it
+  is **not** identical to maximizing expected points: a sure 61-point game
+  beats a risky line with higher expected points but a lower win probability.
+- `"margin"` / `"trick_margin"` maximize expected point difference. They are
+  the right terminal objective if the score itself matters (e.g. tournaments
+  scored on points) or as a denser terminal signal.
+- `"trick_points"` is the per-step "points gained" signal. At γ = 1 it is a
+  redistribution of `"margin"` (affine in the same final score), so it selects
+  the same policies as `"margin"`; it is convenient when an algorithm expects
+  rewards on every step. With γ < 1 it would overweight early tricks — avoid
+  discounting here.
+- Dense rewards do not change the *information* available to a policy: `obs`
+  already contains the cumulative points, so `trick_points` at step `t` is
+  simply the change in `Step.points` caused by that step.
 
 ## RNG (shared by the Rust engine and the Python oracle)
 

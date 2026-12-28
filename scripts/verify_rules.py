@@ -800,6 +800,34 @@ def audit_batch(a: Audit, quick: bool = False) -> None:
     a.check(sec, f"random-legal fuzz: {16 * fuzz_steps} decisions keep all obs/mask/points/reward invariants",
             inv and total_done == 16 * (fuzz_steps // 40), f"games finished={total_done}")
 
+    # --- dense per-trick reward modes ---
+    dense_ok = True
+    for mode in ("trick_points", "trick_margin"):
+        vp = VecBriscola(8, seed=3, reward=mode, auto_reset=True)
+        sv = vp.reset()
+        rng_d = np.random.default_rng(1)
+        total = np.zeros((8, 2), dtype=np.float64)
+        for _ in range(40):
+            sv = vp.step(_random_actions(sv.mask, rng_d))
+            if mode == "trick_margin":
+                dense_ok &= bool(np.all(sv.rewards.sum(axis=1) == 0.0))
+            else:
+                dense_ok &= bool(np.all(sv.rewards >= 0.0))
+            # Steps where only the leader played (trick still open) pay nothing.
+            dense_ok &= bool(np.all(sv.rewards[sv.trick_winner == 2] == 0.0))
+            total += sv.rewards
+        p = sv.points.astype(np.float64)
+        if mode == "trick_points":
+            dense_ok &= bool(np.allclose(total[:, 0], p[:, 0] / 120.0, atol=1e-5))
+            dense_ok &= bool(np.allclose(total[:, 1], p[:, 1] / 120.0, atol=1e-5))
+        else:
+            d = (p[:, 0] - p[:, 1]) / 120.0
+            dense_ok &= bool(np.allclose(total[:, 0], d, atol=1e-5))
+            dense_ok &= bool(np.allclose(total[:, 1], -d, atol=1e-5))
+        dense_ok &= bool(sv.done.all())
+    a.check(sec, "dense reward modes: trick_points return = own points/120, trick_margin return = margin; open-trick steps pay 0",
+            dense_ok)
+
     # --- sample_games fast path ---
     pts, res = sample_games(20_000, seed=99, policy="random")
     ok = (
