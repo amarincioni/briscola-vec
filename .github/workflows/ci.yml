@@ -35,8 +35,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install maturin numpy pytest gymnasium pettingzoo
 
-      - name: Build and install the extension
-        run: maturin develop --release
+      - name: Build and install the package (PEP 517 / maturin)
+        run: python -m pip install --no-build-isolation .
 
       - name: Pytest suite (includes 50,000-game reference cross-check)
         run: pytest -q
